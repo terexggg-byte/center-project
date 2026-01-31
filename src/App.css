@@ -1,0 +1,1285 @@
+/* UI/UX Enhancement - Fully Responsive Design (Mobile-First Approach) */
+
+/* ========================================
+   GLOBAL RESPONSIVE SETTINGS
+   ======================================== */
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+/* Ensure full viewport height on mobile */
+body {
+  min-height: 100vh;
+  min-height: 100dvh; /* For mobile browsers with dynamic address bar */
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* ========================================
+   UNIFIED BUTTON STYLES - RESPONSIVE
+   ======================================== */
+button {
+  font-family: inherit;
+  border-radius: 0.875rem;
+  transition: all 0.2s ease;
+  cursor: pointer;
+  font-size: 16px !important; /* Prevent iOS zoom */
+  min-height: 44px; /* Touch-friendly minimum */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 640px) {
+  button {
+    min-height: 48px;
+    padding: 0.75rem 1rem;
+  }
+}
+
+@media (max-width: 374px) {
+  button {
+    min-height: 52px;
+  }
+}
+
+/* Primary Action Buttons */
+button.bg-blue-600,
+button.bg-emerald-600,
+button.bg-slate-800,
+button.bg-rose-600,
+button.bg-amber-600 {
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+button:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ========================================
+   UNIFIED INPUT STYLES - RESPONSIVE
+   ======================================== */
+input,
+select,
+textarea {
+  font-family: inherit;
+  border-radius: 0.875rem;
+  transition: all 0.2s ease;
+  font-size: 1rem;
+  border-width: 1.5px;
+  min-height: 44px;
+  padding: 0.75rem 1rem;
+}
+
+@media (max-width: 640px) {
+  input,
+  select,
+  textarea {
+    min-height: 48px;
+    font-size: 1.0625rem; /* Prevents zoom on iOS */
+    padding: 0.875rem 1rem;
+  }
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+}
+
+input::placeholder {
+  letter-spacing: 0.3px;
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+/* ========================================
+   UNIFIED CARD STYLES - RESPONSIVE
+   ======================================== */
+.card,
+.bg-white,
+.bg-slate-900 {
+  border-radius: 1.25rem;
+  transition: all 0.3s ease;
+}
+
+/* Hover Effect for Cards */
+.border {
+  transition: all 0.3s ease;
+}
+
+.border:hover {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+}
+
+/* ========================================
+   SPACING & TYPOGRAPHY IMPROVEMENTS - RESPONSIVE
+   ======================================== */
+
+/* Headings - Clear Hierarchy */
+h1, h2, h3, h4, h5, h6 {
+  font-weight: 700;
+  line-height: 1.3;
+  margin: 0;
+}
+
+h1 { 
+  letter-spacing: -0.5px;
+  font-size: clamp(1.5rem, 5vw, 2.5rem);
+}
+
+h2 { 
+  letter-spacing: -0.3px;
+  font-size: clamp(1.25rem, 4vw, 2rem);
+}
+
+h3 { 
+  letter-spacing: -0.2px; 
+  font-weight: 600;
+  font-size: clamp(1rem, 3vw, 1.5rem);
+}
+
+/* Paragraph Spacing */
+p {
+  line-height: 1.6;
+  letter-spacing: 0.2px;
+  margin: 0;
+}
+
+/* ========================================
+   RESPONSIVE GRID SYSTEM
+   ======================================== */
+
+.grid {
+  width: 100%;
+}
+
+/* Responsive column layouts */
+.grid-cols-1 { grid-template-columns: 1fr; }
+
+@media (min-width: 640px) {
+  .grid-cols-2 { grid-template-columns: repeat(2, 1fr); }
+  .grid-cols-sm-2 { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (min-width: 768px) {
+  .grid-cols-3 { grid-template-columns: repeat(3, 1fr); }
+  .grid-cols-md-3 { grid-template-columns: repeat(3, 1fr); }
+}
+
+@media (min-width: 1024px) {
+  .grid-cols-4 { grid-template-columns: repeat(4, 1fr); }
+  .grid-cols-lg-4 { grid-template-columns: repeat(4, 1fr); }
+}
+
+/* ========================================
+   RESPONSIVE FLEXBOX UTILITIES
+   ======================================== */
+
+.flex-col-mobile {
+  display: flex;
+  flex-direction: column;
+}
+
+@media (min-width: 768px) {
+  .flex-col-mobile {
+    flex-direction: row;
+  }
+}
+
+/* ========================================
+   RESPONSIVE TEXT UTILITIES
+   ======================================== */
+
+.text-clamp-sm { font-size: clamp(0.75rem, 2vw, 0.875rem); }
+.text-clamp-base { font-size: clamp(0.875rem, 2.5vw, 1rem); }
+.text-clamp-lg { font-size: clamp(1rem, 3vw, 1.25rem); }
+.text-clamp-xl { font-size: clamp(1.25rem, 4vw, 1.5rem); }
+.text-clamp-2xl { font-size: clamp(1.5rem, 5vw, 2rem); }
+
+/* ========================================
+   RESPONSIVE PADDING & MARGIN
+   ======================================== */
+
+/* Safe padding for notch/status bar */
+@supports (padding: max(0px)) {
+  body {
+    padding-left: max(0px, env(safe-area-inset-left));
+    padding-right: max(0px, env(safe-area-inset-right));
+    padding-top: max(0px, env(safe-area-inset-top));
+    padding-bottom: max(0px, env(safe-area-inset-bottom));
+  }
+}
+
+/* ========================================
+   OVERFLOW & SCROLLING FIXES
+   ======================================== */
+
+/* Prevent horizontal scroll on mobile */
+body {
+  overflow-x: hidden;
+}
+
+/* Smooth scrolling */
+html {
+  scroll-behavior: smooth;
+}
+
+/* Fix for long content on mobile */
+@media (max-width: 640px) {
+  .overflow-auto-mobile {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* ========================================
+   TABLE RESPONSIVE DESIGN
+   ======================================== */
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+@media (max-width: 768px) {
+  table, thead, tbody, th, td, tr {
+    display: block;
+    width: 100%;
+  }
+
+  thead {
+    display: none;
+  }
+
+  tr {
+    margin-bottom: 1rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.5rem;
+    overflow: hidden;
+  }
+
+  td {
+    display: flex;
+    justify-content: space-between;
+    padding: 0.75rem;
+    border-bottom: 1px solid #e5e7eb;
+  }
+
+  td:before {
+    content: attr(data-label);
+    font-weight: bold;
+    flex-basis: 30%;
+  }
+
+  td:last-child {
+    border-bottom: none;
+  }
+}
+
+/* ========================================
+   MODAL & DIALOG RESPONSIVE DESIGN
+   ======================================== */
+
+.fixed {
+  /* Ensure modals work on all screen sizes */
+  width: 100vw;
+  height: 100dvh;
+}
+
+/* Modal max-width responsiveness */
+.modal, .fixed.bg-white, .fixed.rounded-2xl, .fixed.rounded-3xl {
+  max-width: 95vw;
+  max-height: 95vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (min-width: 640px) {
+  .modal, .fixed.bg-white, .fixed.rounded-2xl, .fixed.rounded-3xl {
+    max-width: min(90vw, 32rem);
+  }
+}
+
+@media (min-width: 768px) {
+  .modal, .fixed.bg-white, .fixed.rounded-2xl, .fixed.rounded-3xl {
+    max-width: min(90vw, 42rem);
+  }
+}
+
+/* ========================================
+   DARK MODE RESPONSIVE ENHANCEMENTS
+   ======================================== */
+
+.dark button {
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+.dark button:hover:not(:disabled) {
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.4);
+}
+
+.dark input,
+.dark select,
+.dark textarea {
+  background-color: #0f1724 !important;
+  color: #e6eef8 !important;
+  border-color: #1f2937 !important;
+}
+
+.dark input:focus,
+.dark select:focus,
+.dark textarea:focus {
+  box-shadow: 0 0 0 3px rgba(30, 144, 255, 0.15) !important;
+  border-color: #3b82f6 !important;
+}
+
+.dark input::placeholder {
+  color: #6b7280;
+}
+
+/* ========================================
+   NOTIFICATION & BADGE STYLES
+   ======================================== */
+
+.notification-badge,
+.badge {
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  font-weight: 600;
+  font-size: 0.75rem;
+  display: inline-flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* ========================================
+   RESPONSIVE BREAKPOINT SPECIFIC
+   ======================================== */
+
+/* Extra Small (XS) - Mobile phones */
+@media (max-width: 375px) {
+  body { font-size: 14px; }
+  h1 { font-size: 1.25rem; }
+  h2 { font-size: 1.125rem; }
+  button, input, select { padding: 0.625rem 0.75rem; }
+}
+
+/* Small (SM) - 640px and up */
+@media (min-width: 640px) {
+  body { font-size: 15px; }
+  h1 { font-size: 1.875rem; }
+  h2 { font-size: 1.5rem; }
+}
+
+/* Medium (MD) - 768px and up */
+@media (min-width: 768px) {
+  body { font-size: 16px; }
+  h1 { font-size: 2.25rem; }
+  h2 { font-size: 1.875rem; }
+}
+
+/* Large (LG) - 1024px and up */
+@media (min-width: 1024px) {
+  body { font-size: 16px; }
+  h1 { font-size: 2.5rem; }
+  h2 { font-size: 2rem; }
+}
+
+/* ========================================
+   FOCUS & ACCESSIBILITY
+   ======================================== */
+
+button:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+/* ========================================
+   SMOOTH ANIMATIONS & TRANSITIONS
+   ======================================== */
+
+@media (prefers-reduced-motion: no-preference) {
+  * {
+    scroll-behavior: smooth;
+  }
+}
+
+@keyframes slideInRight {
+  from {
+    transform: translateX(1rem);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-slide-in {
+  animation: slideInRight 0.3s ease-out;
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.3s ease-out;
+}
+
+/* ========================================
+   ICON CONSISTENCY
+   ======================================== */
+
+svg {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ========================================
+   SHADOW CONSISTENCY
+   ======================================== */
+
+.shadow-sm { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05) !important; }
+.shadow-md { box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1) !important; }
+.shadow-lg { box-shadow: 0 10px 15px rgba(0, 0, 0, 0.1) !important; }
+.shadow-xl { box-shadow: 0 20px 25px rgba(0, 0, 0, 0.1) !important; }
+.shadow-2xl { box-shadow: 0 25px 50px rgba(0, 0, 0, 0.15) !important; }
+
+/* ========================================
+   BORDER CONSISTENCY
+   ======================================== */
+
+.border {
+  border-width: 1px;
+  border-color: #e5e7eb;
+  transition: all 0.3s ease;
+}
+
+.border-2 { border-width: 2px; }
+
+.dark .border {
+  border-color: #374151;
+}
+
+/* ========================================
+   SCROLLBAR STYLING (WebKit browsers)
+   ======================================== */
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background-color: #f3f4f6;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: #d1d5db;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: #9ca3af;
+}
+
+.dark ::-webkit-scrollbar-track {
+  background-color: #1f2937;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background-color: #4b5563;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background-color: #6b7280;
+}
+
+/* ========================================
+   RIGHT-SIDE SIDEBAR NAVIGATION LAYOUT
+   Mobile-First Approach (RTL Ready)
+   ======================================== */
+
+/* Mobile: Bottom navigation bar */
+.mobile-nav {
+  display: flex;
+  width: 100%;
+  gap: 0;
+  position: static;
+  justify-content: space-around;
+  align-items: center;
+  height: auto;
+}
+
+/* Mobile: Ensure main content doesn't overlap nav */
+main {
+  scroll-behavior: smooth;
+}
+
+/* Tablet & Desktop: Right-side sidebar layout */
+@media (min-width: 1024px) {
+  /* Container uses CSS Grid with sidebar on right */
+  main {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  /* Sidebar navigation on right (RTL aware) */
+  .sidebar {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    right: 0;
+    top: 0;
+    border-right: 1px solid currentColor;
+    border-left: none;
+    border-top: none;
+  }
+
+  /* Ensure sidebar stays on screen */
+  @supports (width: 256px) {
+    .sidebar {
+      width: 256px;
+      min-width: 256px;
+      max-width: 256px;
+    }
+  }
+}
+
+/* Prevent overflow on mobile/tablet */
+@media (max-width: 1023px) {
+  body {
+    overflow-x: hidden;
+  }
+
+  main {
+    width: 100%;
+    margin-right: 0;
+    margin-left: 0;
+  }
+}
+
+/* Ensure proper scrolling on desktop */
+@media (min-width: 1024px) {
+  main {
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .sidebar {
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  /* Smooth scrolling behavior */
+  main::-webkit-scrollbar,
+  .sidebar::-webkit-scrollbar {
+    width: 8px;
+  }
+}
+
+/* ========================================
+   RESPONSIVE SPACING ADJUSTMENTS
+   ======================================== */
+
+/* Adjust main content padding on lg+ */
+@media (min-width: 1024px) {
+  main {
+    padding-left: 1rem;
+    padding-right: 1rem;
+    padding-top: 1.25rem;
+    padding-bottom: 1.25rem;
+  }
+}
+
+/* Sidebar button spacing */
+.sidebar .flex-col {
+  gap: 0.375rem;
+}
+
+/* ========================================
+   DRAG AND DROP VISUAL FEEDBACK
+   ======================================== */
+
+/* Draggable items */
+[draggable="true"] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+[draggable="true"]:hover {
+  background-color: rgba(59, 130, 246, 0.05);
+}
+
+/* Dark mode drag feedback */
+.dark [draggable="true"]:hover {
+  background-color: rgba(59, 130, 246, 0.1);
+}
+
+/* ========================================
+   MOBILE-FIRST VISIBILITY UTILITIES
+   ======================================== */
+
+.hidden-mobile {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .hidden-mobile {
+    display: block;
+  }
+}
+
+@media (max-width: 767px) {
+  .hidden-tablet-down {
+    display: none;
+  }
+}
+
+/* ========================================
+   CONTAINER QUERIES FALLBACK
+   ======================================== */
+
+.container-responsive {
+  width: 100%;
+  max-width: 100%;
+  padding: 0 1rem;
+}
+
+@media (min-width: 640px) {
+  .container-responsive {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 0 1.5rem;
+  }
+}
+
+@media (min-width: 768px) {
+  .container-responsive {
+    max-width: 768px;
+    padding: 0 2rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .container-responsive {
+    max-width: 1024px;
+    padding: 0 2.5rem;
+  }
+}
+
+@media (min-width: 1280px) {
+  .container-responsive {
+    max-width: 1280px;
+  }
+}
+
+/* ========================================
+   UNIFIED COLOR SYSTEM
+   ======================================== */
+
+/* Semantic Text Colors */
+.text-emerald-600 { 
+  color: #059669 !important;
+  font-weight: 600;
+}
+
+.text-rose-600 { 
+  color: #e11d48 !important;
+  font-weight: 600;
+}
+
+.text-blue-600 { 
+  color: #2563eb !important;
+  font-weight: 600;
+}
+
+.text-amber-600 { 
+  color: #d97706 !important;
+  font-weight: 600;
+}
+
+.text-indigo-600 {
+  color: #4f46e5 !important;
+  font-weight: 600;
+}
+
+/* Background Semantics */
+.bg-emerald-50 { 
+  background-color: #f0fdf4;
+  border-color: #d1fae5;
+}
+
+.bg-rose-50 { 
+  background-color: #fff7ed;
+  border-color: #fed7aa;
+}
+
+.bg-blue-50 { 
+  background-color: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.bg-amber-50 { 
+  background-color: #fffbeb;
+  border-color: #fef08a;
+}
+
+.bg-indigo-50 {
+  background-color: #eef2ff;
+  border-color: #c7d2fe;
+}
+
+/* ========================================
+   TABLE & LIST IMPROVEMENTS
+   ======================================== */
+table {
+  border-collapse: collapse;
+  width: 100%;
+  border-radius: 1rem;
+  overflow: hidden;
+}
+
+thead {
+  background-color: #f3f4f6;
+  font-weight: 600;
+  border-bottom: 2px solid #e5e7eb;
+}
+
+thead th {
+  padding: 0.875rem 1rem;
+  text-align: right;
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+tbody tr {
+  border-bottom: 1px solid #e5e7eb;
+  transition: background-color 0.2s ease;
+}
+
+tbody td {
+  padding: 0.875rem 1rem;
+}
+
+tbody tr:hover {
+  background-color: #f9fafb;
+}
+
+/* ========================================
+   FORM IMPROVEMENTS
+   ======================================== */
+
+/* Input Groups */
+.relative input,
+.relative select {
+  padding-left: 2.5rem;
+}
+
+/* Search Icon Positioning */
+.relative svg {
+  pointer-events: none;
+}
+
+/* ========================================
+   MODAL & DIALOG IMPROVEMENTS
+   ======================================== */
+
+.fixed.bg-black\/60,
+.modal {
+  backdrop-filter: blur(4px);
+}
+
+/* Modal Content */
+.modal > div,
+.fixed.bg-white.rounded-2xl,
+.fixed.bg-white.rounded-3xl {
+  border-radius: 1.5rem;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.15);
+}
+
+/* ========================================
+   DARK MODE ENHANCEMENTS
+   ======================================== */
+
+.dark button {
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+.dark button:hover:not(:disabled) {
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.4);
+}
+
+.dark input,
+.dark select,
+.dark textarea {
+  background-color: #0f1724 !important;
+  color: #e6eef8 !important;
+  border-color: #1f2937 !important;
+}
+
+.dark input:focus,
+.dark select:focus,
+.dark textarea:focus {
+  box-shadow: 0 0 0 3px rgba(30, 144, 255, 0.15) !important;
+  border-color: #3b82f6 !important;
+}
+
+.dark input::placeholder {
+  color: #6b7280;
+}
+
+.dark table {
+  border-color: #1f2937;
+}
+
+.dark thead {
+  background-color: #111827;
+  border-bottom-color: #1f2937;
+}
+
+.dark tbody tr {
+  border-bottom-color: #1f2937;
+}
+
+.dark tbody tr:hover {
+  background-color: rgba(255, 255, 255, 0.02);
+}
+
+/* ========================================
+   NOTIFICATION & BADGE STYLES
+   ======================================== */
+
+.notification-badge,
+.badge {
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  font-weight: 600;
+  font-size: 0.75rem;
+  display: inline-block;
+  white-space: nowrap;
+}
+
+/* Success Badge */
+.bg-emerald-100 {
+  background-color: #d1fae5;
+  color: #065f46;
+}
+
+/* Error Badge */
+.bg-rose-100 {
+  background-color: #ffe4e6;
+  color: #be123c;
+}
+
+/* Warning Badge */
+.bg-amber-100 {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
+/* Info Badge */
+.bg-blue-100 {
+  background-color: #dbeafe;
+  color: #1e40af;
+}
+
+/* ========================================
+   RESPONSIVE IMPROVEMENTS
+   ======================================== */
+
+@media (max-width: 640px) {
+  button,
+  input,
+  select,
+  textarea {
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+
+  .text-xs {
+    font-weight: 500;
+    line-height: 1.4;
+  }
+
+  .text-sm {
+    letter-spacing: 0.1px;
+    line-height: 1.5;
+  }
+
+  thead th,
+  tbody td {
+    padding: 0.75rem 0.5rem;
+  }
+
+  thead th {
+    font-size: 0.75rem;
+  }
+}
+
+/* ========================================
+   FOCUS & ACCESSIBILITY
+   ======================================== */
+
+button:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+/* ========================================
+   SMOOTH ANIMATIONS
+   ======================================== */
+
+@keyframes slideInRight {
+  from {
+    transform: translateX(1rem);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-slide-in {
+  animation: slideInRight 0.3s ease-out;
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.3s ease-out;
+}
+
+/* ========================================
+   ICON CONSISTENCY
+   ======================================== */
+
+svg {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ========================================
+   SHADOW CONSISTENCY
+   ======================================== */
+
+.shadow-sm {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05) !important;
+}
+
+.shadow-md {
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1) !important;
+}
+
+.shadow-lg {
+  box-shadow: 0 10px 15px rgba(0, 0, 0, 0.1) !important;
+}
+
+.shadow-xl {
+  box-shadow: 0 20px 25px rgba(0, 0, 0, 0.1) !important;
+}
+
+.shadow-2xl {
+  box-shadow: 0 25px 50px rgba(0, 0, 0, 0.15) !important;
+}
+
+/* ========================================
+   BORDER CONSISTENCY
+   ======================================== */
+
+.border {
+  border-width: 1px;
+  border-color: #e5e7eb;
+  transition: all 0.3s ease;
+}
+
+.border-2 {
+  border-width: 2px;
+}
+
+.dark .border {
+  border-color: #374151;
+}
+
+/* ========================================
+   SCROLLBAR STYLING (WebKit browsers)
+   ======================================== */
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background-color: #f3f4f6;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: #d1d5db;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: #9ca3af;
+}
+
+.dark ::-webkit-scrollbar-track {
+  background-color: #1f2937;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background-color: #4b5563;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background-color: #6b7280;
+}
+
+/* ========================================
+   LAPTOP/DESKTOP RESPONSIVE ENHANCEMENTS
+   ======================================== */
+
+@media (min-width: 1024px) {
+  /* Enhanced grid layouts */
+  .grid {
+    gap: 1.5rem;
+  }
+
+  .grid-cols-2 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  /* Dashboard card improvements */
+  .rounded-3xl {
+    border-radius: 1.5rem;
+    overflow: hidden;
+  }
+
+  /* Padding enhancements for larger screens */
+  .p-4 {
+    padding: 1.5rem;
+  }
+
+  .p-5 {
+    padding: 1.75rem;
+  }
+
+  .p-6 {
+    padding: 2rem;
+  }
+
+  /* Better text sizing for desktop readability */
+  .text-lg {
+    font-size: 1.15rem;
+  }
+
+  .text-xl {
+    font-size: 1.35rem;
+  }
+
+  .text-2xl {
+    font-size: 1.65rem;
+  }
+
+  .text-3xl {
+    font-size: 2rem;
+  }
+
+  /* Button sizing for laptop */
+  button {
+    min-height: 48px;
+    padding: 0.75rem 1.5rem;
+    font-size: 0.95rem;
+  }
+
+  /* Form inputs on desktop */
+  input[type="text"],
+  input[type="email"],
+  input[type="number"],
+  input[type="password"],
+  input[type="month"],
+  select,
+  textarea {
+    min-height: 48px;
+    padding: 0.75rem 1.25rem;
+    font-size: 0.95rem;
+  }
+
+  /* Table improvements */
+  table {
+    font-size: 0.95rem;
+  }
+
+  table th,
+  table td {
+    padding: 1rem 1.25rem;
+  }
+
+  /* Card hover effects */
+  .hover\:shadow-lg:hover {
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15) !important;
+    transform: translateY(-4px);
+  }
+
+  /* List spacing */
+  .space-y-3 {
+    row-gap: 1rem;
+  }
+
+  .space-y-4 {
+    row-gap: 1.25rem;
+  }
+
+  .space-y-6 {
+    row-gap: 1.75rem;
+  }
+
+  /* Modal optimization */
+  .max-w-sm {
+    max-width: 32rem;
+  }
+
+  .max-w-2xl {
+    max-width: 48rem;
+  }
+
+  /* Focus states for accessibility */
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #3b82f6;
+    outline-offset: 2px;
+  }
+
+  /* Better icon sizing */
+  svg {
+    width: 1.35rem;
+    height: 1.35rem;
+  }
+}
+
+/* ========================================
+   ULTRA-WIDE SCREENS (1400px+)
+   ======================================== */
+
+@media (min-width: 1400px) {
+  /* Larger container */
+  body {
+    font-size: 17px;
+  }
+
+  /* Enhanced grid */
+  .grid {
+    gap: 2rem;
+  }
+
+  /* More generous padding */
+  .p-4 {
+    padding: 2rem;
+  }
+
+  .p-6 {
+    padding: 2.5rem;
+  }
+
+  /* Larger text */
+  .text-xl {
+    font-size: 1.45rem;
+  }
+
+  .text-2xl {
+    font-size: 1.85rem;
+  }
+
+  /* Enhanced button sizing */
+  button {
+    min-height: 52px;
+    padding: 1rem 2rem;
+    font-size: 1rem;
+  }
+
+  /* Larger input fields */
+  input,
+  select,
+  textarea {
+    min-height: 52px;
+    padding: 1rem 1.5rem;
+    font-size: 1rem;
+  }
+
+  /* Table optimization */
+  table {
+    font-size: 1rem;
+  }
+
+  table th,
+  table td {
+    padding: 1.25rem 1.5rem;
+  }
+
+  /* Enhanced spacing */
+  .gap-4 {
+    gap: 1.75rem;
+  }
+
+  .gap-6 {
+    gap: 2.25rem;
+  }
+
+  /* Better card sizing */
+  .rounded-3xl {
+    border-radius: 2rem;
+  }
+
+  /* Icon sizing */
+  svg {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+}
