@@ -7,64 +7,69 @@ import {
   signInWithCustomToken
 } from 'firebase/auth';
 import { 
-    getFirestore, 
-    collection, 
-    addDoc, 
-    updateDoc, 
-    deleteDoc,
-    doc, 
-    onSnapshot, 
-    serverTimestamp,
-    arrayUnion,
-    arrayRemove,
-    setDoc,
-    orderBy,
-    query,
-    getDocs
+  getFirestore, 
+  collection, 
+    getDocs,
+    limit,
+    startAfter,
+  addDoc, 
+  updateDoc, 
+  deleteDoc,
+  doc, 
+  onSnapshot, 
+  serverTimestamp,
+  arrayUnion,
+  arrayRemove,
+  setDoc,
+    writeBatch,
+  orderBy,
+  query 
 } from 'firebase/firestore';
-import { 
-  Users, 
-  QrCode, 
-  DollarSign, 
-  LogOut, 
-  Plus, 
-  Search, 
-  X, 
-  Save, 
-  Edit, 
-  Trash2,
-  Copy,
-  CheckCircle, 
-  AlertCircle,
-  Camera,
-  IdCard,
-  History,
-  Loader2,
-  Calendar,
-  Check,
-  Sparkles,
-  BrainCircuit,
-  TrendingUp,
-  TrendingDown,
-  Download,
-  Award,
-  Settings,
-  Lock,
-  MessageCircle, 
-  PieChart,      
-  Receipt,       
-  FileText,
-  Smartphone,
-  AlertTriangle,
-  Clock,
-  ClipboardList,
-  ListPlus,
-  Printer,
-  Moon, Sun
+import {
+    Users,
+    QrCode,
+    DollarSign,
+    LogOut,
+    Plus,
+    Search,
+    X,
+    Save,
+    Edit,
+    Trash2,
+    Copy,
+    CheckCircle,
+    AlertCircle,
+    Camera,
+    IdCard,
+    History,
+    Loader2,
+    Calendar,
+    Check,
+    Sparkles,
+    BrainCircuit,
+    TrendingUp,
+    Clock,
+    TrendingDown,
+    Download,
+    Award,
+    Settings,
+    Lock,
+    MessageCircle,
+    PieChart,
+    Receipt,
+    FileText,
+    Smartphone,
+    AlertTriangle,
+    ClipboardList,
+    ListPlus,
+    Printer,
+    Moon,
+    Sun,
 } from 'lucide-react';
+import { formatTime12H as formatTime12HUtil } from './utils/scheduleUtils';
 import { initializeOptimizations } from './optimizations';
-import useSchedules from './hooks/useSchedules';
 import ScheduleManager from './components/ScheduleManager';
+import ScheduleValidator from './components/ScheduleValidator';
 
 // --- تهيئة Firebase ---
 const firebaseConfig = {
@@ -199,6 +204,37 @@ const getThemeStorageKey = (role) => {
     return role ? `theme_${role}` : 'theme_default';
 };
 
+// Filter students by registration date: only those created on or before end of selected month
+const filterStudentsByMonth = (students, selectedMonth) => {
+    if (!selectedMonth || !students) return students;
+    try {
+        const [y, m] = (selectedMonth || '').split('-').map(Number);
+        const endOfMonth = new Date(y, (m || 1), 0, 23, 59, 59, 999); // last ms of selected month
+
+        return students.filter(s => {
+            if (!s.createdAt) return true; // if no createdAt, include by default
+            let regDate = null;
+            // Handle Firestore Timestamp
+            if (typeof s.createdAt === 'object' && s.createdAt.seconds) {
+                regDate = new Date(s.createdAt.seconds * 1000);
+            } else {
+                regDate = new Date(s.createdAt);
+            }
+            return regDate <= endOfMonth;
+        });
+    } catch (e) {
+        return students;
+    }
+};
+
+// Helper to determine if month is past, current, or future
+const getMonthStatus = (selectedMonth, currentMonth) => {
+    if (!selectedMonth || !currentMonth) return 'current';
+    if (selectedMonth < currentMonth) return 'past';
+    if (selectedMonth > currentMonth) return 'future';
+    return 'current';
+};
+
 const openWhatsApp = (phone, message) => {
     if (!phone) return;
     let formattedPhone = toEnglishDigits(phone);
@@ -260,7 +296,7 @@ const printReceipt = (paymentData, student, centerName = "سنتر أحمد بد
     }
 };
 
-const exportStudentsToCSV = async (students, settings, monthForFilename, schedulesMap = {}) => {
+const exportStudentsToCSV = async (students, settings, monthForFilename) => {
     // Export attendance report with proper title, sorting, and formatting
     try {
         const XLSX = await import('xlsx');
@@ -283,14 +319,10 @@ const exportStudentsToCSV = async (students, settings, monthForFilename, schedul
             if (Array.isArray(s.attendanceLog) && s.attendanceLog.some(d => d.startsWith(monthForFilename))) {
                 status = 'حاضر';
             }
-            const key = `${s.grade || 'unknown'}_${s.group || 'default'}`;
-            const sched = schedulesMap?.[key];
-            const scheduleLabel = sched ? `${['أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة','سبت'][sched.dayOfWeek || 0]} ${sched.startTime || ''}-${sched.endTime || ''}` : '-';
             return {
                 'اسم الطالب': s.name,
                 'الصف': settings.grades?.find(g => g.id === s.grade)?.name || s.grade,
                 'المجموعة': s.group,
-                'موعد الحصة': scheduleLabel,
                 'كود الطالب': s.qrCode,
                 'رقم الطالب': s.phone || '-',
                 'رقم ولي الأمر': s.parentPhone || '-',
@@ -306,7 +338,6 @@ const exportStudentsToCSV = async (students, settings, monthForFilename, schedul
             { wch: 16 },  // اسم الطالب
             { wch: 14 },  // الصف
             { wch: 10 },  // المجموعة
-            { wch: 18 },  // موعد الحصة
             { wch: 12 },  // كود الطالب
             { wch: 14 },  // رقم الطالب
             { wch: 14 },  // رقم ولي الأمر
@@ -459,6 +490,7 @@ export default function PhysicsCenterManager() {
   const [loginError, setLoginError] = useState('');
     const [darkMode, setDarkMode] = useState(false);
     const [showExportReminder, setShowExportReminder] = useState(false);
+    const [exportDaysLeft, setExportDaysLeft] = useState(null);
 
     // Payment receipt preview state
     const [paymentPreviewData, setPaymentPreviewData] = useState(null);
@@ -483,9 +515,6 @@ export default function PhysicsCenterManager() {
   };
 
   const [systemSettings, setSystemSettings] = useState(defaultSettings);
-
-    // Schedules (grade+group -> schedule)
-    const { schedulesMap, schedulesList, loading: schedulesLoading } = useSchedules(db, appId, !!user);
 
   // Initialize optimizations on mount
   useEffect(() => {
@@ -541,7 +570,7 @@ export default function PhysicsCenterManager() {
         }
     }, [darkMode, role]); // Save when either darkMode or role changes
 
-    // Export reminder: show in last 3 days of month or on first view of new month
+    // Export reminder: show in last 5 days of month or on first view of new month
     useEffect(() => {
         try {
             const now = new Date();
@@ -552,8 +581,12 @@ export default function PhysicsCenterManager() {
             const daysLeft = lastDay - now.getDate();
             const lastSeen = localStorage.getItem('lastSeenReminderMonth');
 
-            const shouldShow = (daysLeft < 3 || lastSeen !== currentMonth) && lastExport !== currentMonth && dismissed !== currentMonth;
-            if (shouldShow) setShowExportReminder(true);
+            // Show when in the last 5 days (daysLeft <= 4) or on first view of new month
+            const shouldShow = (daysLeft <= 4 || lastSeen !== currentMonth) && lastExport !== currentMonth && dismissed !== currentMonth;
+            if (shouldShow) {
+                setExportDaysLeft(daysLeft);
+                setShowExportReminder(true);
+            }
             localStorage.setItem('lastSeenReminderMonth', currentMonth);
         } catch (e) {}
     }, []);
@@ -600,10 +633,21 @@ export default function PhysicsCenterManager() {
         }
     });
 
+    // جلب الجداول وتخزينها في الذاكرة
+    const qSchedules = collection(db, 'artifacts', appId, 'public', 'data', 'schedules');
+    const unsubscribeSchedules = onSnapshot(qSchedules, (snapshot) => {
+        const schedulesData = snapshot.docs.map(doc => ({
+            id: doc.id,
+            ...doc.data()
+        }));
+        window._schedulesCache = schedulesData;
+    });
+
     return () => {
         unsubscribeStudents();
         unsubscribeSettings();
         unsubscribeExpenses();
+        unsubscribeSchedules();
     };
   }, [user]);
 
@@ -790,6 +834,15 @@ export default function PhysicsCenterManager() {
                       <span>تقارير الحضور</span>
                       {view === 'report' && <span className="mr-auto w-1.5 h-1.5 bg-white rounded-full" />}
                     </button>
+
+                    <button
+                      onClick={() => { setView('schedules'); setMobileMenuOpen(false); }}
+                      className={`w-full flex items-center gap-3 px-4 py-3.5 text-sm font-semibold transition-all duration-200 ${view === 'schedules' ? 'bg-gradient-to-r from-blue-600 to-indigo-600 dark:from-blue-700 dark:to-indigo-700 text-white shadow-md' : 'text-gray-700 dark:text-gray-300 hover:bg-gradient-to-r hover:from-blue-50 hover:to-indigo-50 dark:hover:from-blue-900/30 dark:hover:to-indigo-900/30'}`}
+                    >
+                      <Clock size={18} className="shrink-0" />
+                      <span>إدارة المواعيد</span>
+                      {view === 'schedules' && <span className="mr-auto w-1.5 h-1.5 bg-white rounded-full" />}
+                    </button>
                   </div>
 
                   {/* Admin Section */}
@@ -911,7 +964,15 @@ export default function PhysicsCenterManager() {
     <main className="col-span-1 lg:col-span-1 row-span-1 w-full px-2 xs:px-3 sm:px-4 md:px-5 py-3 sm:py-4 md:py-5 overflow-y-auto animate-in fade-in duration-300 pb-28 sm:pb-32 lg:pb-0">
                 {showExportReminder && (
                     <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-900/40 text-amber-700 dark:text-amber-300 p-3 sm:p-4 rounded-xl sm:rounded-2xl mb-3 sm:mb-4 flex flex-col xs:flex-row items-start xs:items-center justify-between gap-2 sm:gap-3 text-xs sm:text-sm">
-                        <div className="font-medium flex-1">لم تقم بتصدير بيانات هذا الشهر بعد. هل تريد التصدير الآن؟</div>
+                                <div className="font-medium flex-1">
+                                    لم تقم بتصدير بيانات هذا الشهر بعد. 
+                                    {exportDaysLeft === 0 ? (
+                                        <span className="font-semibold">اليوم آخر يوم في الشهر.</span>
+                                    ) : (
+                                        <span className="font-semibold">تبقى {Math.max(0, exportDaysLeft)} يوم على نهاية الشهر.</span>
+                                    )}
+                                    هل تريد التصدير الآن؟
+                                </div>
                         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 w-full xs:w-auto">
                             <button onClick={() => { setView('students'); }} className="flex-1 xs:flex-none bg-amber-600 dark:bg-amber-700 text-white px-3 sm:px-4 py-2.5 rounded-lg font-bold text-xs sm:text-sm hover:bg-amber-700 dark:hover:bg-amber-800 transition-colors btn btn-primary min-h-[44px] sm:min-h-[44px] no-tap-highlight active-scale">
                                 تصدير الآن
@@ -923,14 +984,15 @@ export default function PhysicsCenterManager() {
                     </div>
                 )}
 
-                {view === 'dashboard' && <Dashboard stats={stats} setView={setView} students={students} settings={systemSettings} schedules={schedulesMap} />}
-            {view === 'students' && <StudentsManager db={db} appId={appId} showNotification={showNotification} students={students} role={role} settings={systemSettings} schedules={schedulesMap} />}
-            {view === 'attendance' && <AttendanceScanner db={db} appId={appId} students={students} showNotification={showNotification} schedules={schedulesMap} />}
-            {view === 'payments' && <PaymentsManager db={db} appId={appId} students={students} showNotification={showNotification} settings={systemSettings} schedules={schedulesMap} />}
-            {view === 'expenses' && <ExpensesManager db={db} appId={appId} expenses={expenses} showNotification={showNotification} />}
-            {view === 'exams' && <ExamsManager db={db} appId={appId} students={students} showNotification={showNotification} settings={systemSettings} schedules={schedulesMap} />}
-            {view === 'report' && <GeneralAttendanceReport students={students} settings={systemSettings} schedules={schedulesMap} />}
-            {view === 'settings' && <SettingsPanel db={db} appId={appId} settings={systemSettings} showNotification={showNotification} role={role} schedules={schedulesMap} />}
+                {view === 'dashboard' && <Dashboard stats={stats} setView={setView} students={students} settings={systemSettings} />}
+        {view === 'students' && <StudentsManager db={db} appId={appId} showNotification={showNotification} students={students} role={role} settings={systemSettings} />}
+        {view === 'attendance' && <AttendanceScanner db={db} appId={appId} students={students} showNotification={showNotification} />}
+        {view === "schedules" && <ScheduleManager db={db} appId={appId} settings={systemSettings} students={students} />}
+        {view === 'payments' && <PaymentsManager db={db} appId={appId} students={students} showNotification={showNotification} settings={systemSettings} />}
+        {view === 'expenses' && <ExpensesManager db={db} appId={appId} expenses={expenses} showNotification={showNotification} />}
+        {view === 'exams' && <ExamsManager db={db} appId={appId} students={students} showNotification={showNotification} settings={systemSettings} />}
+        {view === 'report' && <GeneralAttendanceReport students={students} settings={systemSettings} />}
+        {view === 'settings' && <SettingsPanel db={db} appId={appId} settings={systemSettings} showNotification={showNotification} role={role} />}
       </main>
 
             {/* Mobile Nav (floating modern bar) */}
@@ -951,6 +1013,7 @@ export default function PhysicsCenterManager() {
         <SidebarButton icon={ClipboardList} label="رصد الدرجات" active={view === 'exams'} onClick={() => setView('exams')} />
         <SidebarButton icon={Calendar} label="تقارير الحضور" active={view === 'report'} onClick={() => setView('report')} />
         <SidebarButton icon={QrCode} label="الماسح الضوئي (QR)" active={view === 'attendance'} onClick={() => setView('attendance')} />
+        {role === 'admin' && <SidebarButton icon={Clock} label="إدارة المواعيد" active={view === 'schedules'} onClick={() => setView('schedules')} />}
         <SidebarButton icon={DollarSign} label="الاشتراكات المالية" active={view === 'payments'} onClick={() => setView('payments')} />
         {role === 'admin' && <SidebarButton icon={TrendingDown} label="المصروفات" active={view === 'expenses'} onClick={() => setView('expenses')} />}
         <div className="flex-1"></div>
@@ -1008,7 +1071,7 @@ const Dashboard = ({ stats, setView, students = [], settings = {} }) => {
     const [groupFilter, setGroupFilter] = useState('All');
     const [showAllHonor, setShowAllHonor] = useState(false);
 
-    const honorCandidates = (students || []).filter(s => {
+    const honorCandidates = filterStudentsByMonth(students || [], selectedMonth).filter(s => {
         const matchesGrade = gradeFilter === 'All' ? true : s.grade === gradeFilter;
         const matchesGroup = groupFilter === 'All' ? true : s.group === groupFilter;
         return matchesGrade && matchesGroup;
@@ -1446,21 +1509,12 @@ const ExpensesManager = ({ db, appId, expenses, showNotification }) => {
 };
 
 // --- إدارة الطلاب ---
-const StudentsManager = ({ db, appId, showNotification, students, role, settings, schedules }) => {
+const StudentsManager = ({ db, appId, showNotification, students, role, settings }) => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
   const [viewProfileStudent, setViewProfileStudent] = useState(null);
     const [searchTerm, setSearchTerm] = useState('');
   const currentMonth = new Date().toISOString().slice(0, 7);
-
-    const getScheduleLabel = (student) => {
-        if (!student) return '-';
-        const key = `${student.grade || 'unknown'}_${student.group || 'default'}`;
-        const sched = schedules?.[key];
-        if (!sched) return '-';
-        const dayNames = ['أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة','سبت'];
-        return `${dayNames[sched.dayOfWeek || 0]} ${sched.startTime || ''}-${sched.endTime || ''}`;
-    };
 
   const filtered = students.filter(s => s.name.includes(searchTerm) || s.qrCode.includes(searchTerm));
 
@@ -1480,7 +1534,7 @@ const StudentsManager = ({ db, appId, showNotification, students, role, settings
             <p className="text-xs text-gray-400 mt-1">إجمالي: {students.length} طالب</p>
         </div>
         <div className="flex flex-wrap gap-2">
-            <button onClick={() => exportStudentsToCSV(students, settings, new Date().toISOString().slice(0,7), schedules)} className="bg-emerald-50 text-emerald-600 px-4 py-2.5 sm:py-3 rounded-xl font-bold text-xs sm:text-sm hover:bg-emerald-100 transition-colors flex items-center gap-2 border border-emerald-100 min-h-[44px] no-tap-highlight active-scale">
+            <button onClick={() => exportStudentsToCSV(students, settings, new Date().toISOString().slice(0,7))} className="bg-emerald-50 text-emerald-600 px-4 py-2.5 sm:py-3 rounded-xl font-bold text-xs sm:text-sm hover:bg-emerald-100 transition-colors flex items-center gap-2 border border-emerald-100 min-h-[44px] no-tap-highlight active-scale">
                 <Download size={18} /> Excel تصدير
             </button>
             <button onClick={() => {setEditingStudent(null); setIsFormOpen(true);}} className="bg-blue-600 text-white px-4 py-2.5 sm:py-3 rounded-xl shadow-md hover:bg-blue-700 flex items-center gap-2 font-bold text-xs sm:text-sm transition-transform min-h-[44px] no-tap-highlight active-scale">
@@ -1509,12 +1563,11 @@ const StudentsManager = ({ db, appId, showNotification, students, role, settings
                 </div>
                 <div>
                     <h3 className="font-bold text-gray-800 group-hover:text-blue-700 transition-colors">{student.name}</h3>
-                        <div className="flex gap-2 mt-1 items-center">
+                    <div className="flex gap-2 mt-1">
                         <span className="text-[10px] bg-gray-50 px-2 py-0.5 rounded text-gray-500 border">
                             {settings.grades?.find(g => g.id === student.grade)?.name || student.grade}
                         </span>
                         <span className="text-[10px] bg-gray-50 px-2 py-0.5 rounded text-gray-500 border">مجـ {student.group}</span>
-                            <span className="text-[10px] bg-blue-50 px-2 py-0.5 rounded text-blue-600 border">{getScheduleLabel(student)}</span>
                         {isPaidStudent(student) && (
                             <span className="text-[10px] bg-emerald-50 px-2 py-0.5 rounded text-emerald-600 border border-emerald-100 font-bold">✓ تم السداد</span>
                         )}
@@ -1536,8 +1589,8 @@ const StudentsManager = ({ db, appId, showNotification, students, role, settings
 
       {/* Removed print receipt UI from Students list — printing belongs to PaymentsManager */}
 
-    {isFormOpen && <StudentForm db={db} appId={appId} onClose={() => setIsFormOpen(false)} showNotification={showNotification} editingStudent={editingStudent} settings={settings} />}
-    {viewProfileStudent && <StudentProfileModal db={db} appId={appId} student={viewProfileStudent} onClose={() => setViewProfileStudent(null)} showNotification={showNotification} onEdit={() => { setEditingStudent(viewProfileStudent); setViewProfileStudent(null); setIsFormOpen(true); }} role={role} settings={settings} schedules={schedules} />}
+      {isFormOpen && <StudentForm db={db} appId={appId} onClose={() => setIsFormOpen(false)} showNotification={showNotification} editingStudent={editingStudent} settings={settings} />}
+      {viewProfileStudent && <StudentProfileModal db={db} appId={appId} student={viewProfileStudent} onClose={() => setViewProfileStudent(null)} showNotification={showNotification} onEdit={() => { setEditingStudent(viewProfileStudent); setViewProfileStudent(null); setIsFormOpen(true); }} role={role} settings={settings} />}
     </div>
   );
 };
@@ -1696,7 +1749,103 @@ const AttendanceScanner = ({ db, appId, students, showNotification }) => {
         if (isMounted.current) setManualCode('');
         return;
       }
+
+      // التحقق من الجدول (نفس منطق أداة التشخيص)
+      if (!student.grade || !student.group) {
+        SoundSystem.playError();
+        showNotification('❌ بيانات الطالب ناقصة (الصف أو المجموعة)', 'error');
+        if (isMounted.current) setManualCode('');
+        return;
+      }
+
+      const now = new Date();
+      const dayOfWeek = now.getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+      const hours = now.getHours();
+      const minutes = now.getMinutes();
+      const timeInMinutes = hours * 60 + minutes;
+
+      // دالة مساعدة لتحويل الأوقات إلى صيغة 12 ساعة
+      const formatTime12H = (h, m) => {
+        const period = h >= 12 ? 'مساءً' : 'صباحاً';
+        const h12 = h % 12 || 12;
+        return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`;
+      };
+
+      const allSchedules = window._schedulesCache || [];
+      
+      // البحث عن جداول تطابق صف الطالب ومجموعته واليوم الحالي
+      const matchingSchedules = allSchedules.filter(s => 
+        String(s.grade) === String(student.grade) && 
+        String(s.group) === String(student.group) &&
+        Number(s.day) === Number(dayOfWeek)
+      );
+
+      console.log('🔍 معلومات التسجيل:', {
+        studentName: student.name,
+        studentGrade: student.grade,
+        studentGroup: student.group,
+        currentTime24H: `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`,
+        currentTime12H: formatTime12H(hours, minutes),
+        currentDay: dayOfWeek,
+        matchingSchedules,
+      });
+
+      // إذا لم توجد جداول لهذا اليوم والصف والمجموعة
+      if (matchingSchedules.length === 0) {
+        SoundSystem.playError();
+        showNotification('❌ لا توجد حصة مجدولة لك اليوم', 'error');
+        if (isMounted.current) setManualCode('');
+        return;
+      }
+
+      // البحث عن جدول حالي (الوقت الحالي ضمن فترة الحصة)
+      let isWithinSchedule = false;
+      let validSchedules = [];
+      
+      for (const schedule of matchingSchedules) {
+        // تحويل آمن للأوقات
+        const startStr = String(schedule.start || '00:00').trim();
+        const endStr = String(schedule.end || '23:59').trim();
+        
+        const [startHour, startMin] = startStr.split(':').map(x => parseInt(x) || 0);
+        const [endHour, endMin] = endStr.split(':').map(x => parseInt(x) || 0);
+        
+        const startTimeInMinutes = startHour * 60 + startMin;
+        const endTimeInMinutes = endHour * 60 + endMin;
+
+        validSchedules.push({
+          start24: startStr,
+          end24: endStr,
+          start12: formatTime12H(startHour, startMin),
+          end12: formatTime12H(endHour, endMin),
+          startMinutes: startTimeInMinutes,
+          endMinutes: endTimeInMinutes,
+          currentMinutes: timeInMinutes,
+          isValid: timeInMinutes >= startTimeInMinutes && timeInMinutes <= endTimeInMinutes
+        });
+        
+        console.log(`📊 الجدول: ${formatTime12H(startHour, startMin)}-${formatTime12H(endHour, endMin)} (${startTimeInMinutes}-${endTimeInMinutes}) vs الآن: ${timeInMinutes}`);
+
+        if (timeInMinutes >= startTimeInMinutes && timeInMinutes <= endTimeInMinutes) {
+          isWithinSchedule = true;
+          break;
+        }
+      }
+
+      console.log('📋 تحليل الجداول:', validSchedules);
+
+      if (!isWithinSchedule) {
+        SoundSystem.playError();
+        const nextSchedule = matchingSchedules[0];
+        const [sh, sm] = String(nextSchedule.start || '00:00').split(':').map(x => parseInt(x) || 0);
+        const scheduleTime12H = formatTime12H(sh, sm);
+        showNotification(`❌ ليس الآن | الحصة من ${scheduleTime12H}`, 'error');
+        if (isMounted.current) setManualCode('');
+        return;
+      }
+
       try {
+        // Direct update
         await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
           attendanceLog: arrayUnion(today)
         });
@@ -1709,7 +1858,9 @@ const AttendanceScanner = ({ db, appId, students, showNotification }) => {
       } catch (err) { 
         if (isMounted.current) {
           SoundSystem.playError();
-          showNotification('خطأ في السيرفر', 'error');
+          console.error('Error marking attendance:', err);
+          const msg = err?.message || 'خطأ في السيرفر';
+          showNotification(msg, 'error');
         }
       }
     } else { 
@@ -1720,10 +1871,31 @@ const AttendanceScanner = ({ db, appId, students, showNotification }) => {
 
   return (
     <div className="max-w-2xl mx-auto px-2 sm:px-0 space-y-4 sm:space-y-6">
+        {/* صندوق معلومات التشخيص */}
+        <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 p-3 rounded-lg text-xs sm:text-sm">
+          <div className="font-bold text-blue-700 dark:text-blue-300 mb-2">📋 معلومات الجداول:</div>
+          <div className="text-blue-600 dark:text-blue-400 space-y-1">
+            <div>عدد الجداول المحملة: {(window._schedulesCache || []).length}</div>
+            <details className="cursor-pointer">
+              <summary className="font-semibold hover:text-blue-700">عرض الجداول</summary>
+              <div className="mt-2 text-[11px] bg-white dark:bg-slate-800 p-2 rounded max-h-40 overflow-y-auto">
+                {(window._schedulesCache || []).length === 0 ? (
+                  <div>لا توجد جداول</div>
+                ) : (
+                  (window._schedulesCache || []).map((s, i) => (
+                                            <div key={i} className="mb-1 pb-1 border-b dark:border-slate-700">
+                                              صف {s.grade} - مجـ {s.group} - يوم {['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'][s.day]} - {formatTime12HUtil(s.start)} ← {formatTime12HUtil(s.end)}
+                                        </div>
+                  ))
+                )}
+              </div>
+            </details>
+          </div>
+        </div>
+
         <div className="bg-white dark:bg-slate-900 p-4 sm:p-6 md:p-8 rounded-2xl sm:rounded-3xl border border-gray-200 dark:border-slate-700/50 text-center space-y-4 sm:space-y-6 shadow-md dark:shadow-2xl dark:shadow-black/30 relative overflow-hidden">
             <h2 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white">تسجيل الحضور</h2>
             <p className="text-gray-600 dark:text-gray-400 text-sm -mt-2 sm:-mt-4">امسح كود QR الخاص بالطالب أو أدخله يدوياً</p>
-            
             <div className="relative min-h-[200px] h-64 sm:h-72 md:h-80 bg-gray-200 dark:bg-slate-900 rounded-2xl sm:rounded-3xl flex flex-col items-center justify-center overflow-hidden border-4 sm:border-8 border-gray-300 dark:border-slate-700 shadow-inner group hover:border-gray-400 dark:hover:border-slate-600 transition-colors">
                 {isScanning ? (
                     <div className="w-full h-full relative min-h-[200px]">
@@ -1787,6 +1959,7 @@ const PaymentsManager = ({ db, appId, students, showNotification, settings }) =>
   const [groupFilter, setGroupFilter] = useState('All'); 
   const [searchTerm, setSearchTerm] = useState(''); 
   const [confirmingStudent, setConfirmingStudent] = useState(null);
+    const [confirmingMonth, setConfirmingMonth] = useState(currentMonth);
   const [paymentAmount, setPaymentAmount] = useState('');
   const [processing, setProcessing] = useState(false);
   
@@ -1800,13 +1973,13 @@ const PaymentsManager = ({ db, appId, students, showNotification, settings }) =>
   const lastScannedTime = useRef(0);
   const startTimeoutRef = useRef(null);
 
-    const filtered = students.filter(s => {
+    const filtered = filterStudentsByMonth(students, selectedMonth).filter(s => {
         const isPaid = (s.paymentHistory && s.paymentHistory.some(p => p.month === selectedMonth)) || s.lastPaymentMonth === selectedMonth;
-    const matchesSearch = s.name.includes(searchTerm) || (s.qrCode && s.qrCode.includes(searchTerm)); 
-    const matchesGrade = gradeFilter === 'All' ? true : s.grade === gradeFilter;
-    const matchesGroup = groupFilter === 'All' ? true : s.group === groupFilter;
-    return (filter === 'paid' ? isPaid : !isPaid) && matchesSearch && matchesGrade && matchesGroup;
-  });
+        const matchesSearch = (s.name || '').includes(searchTerm) || (s.qrCode && s.qrCode.includes(searchTerm)); 
+        const matchesGrade = gradeFilter === 'All' ? true : s.grade === gradeFilter;
+        const matchesGroup = groupFilter === 'All' ? true : s.group === groupFilter;
+        return (filter === 'paid' ? isPaid : !isPaid) && matchesSearch && matchesGrade && matchesGroup;
+    });
 
   // عند الدخول: فتح الكاميرا
   useEffect(() => {
@@ -1940,42 +2113,43 @@ const PaymentsManager = ({ db, appId, students, showNotification, settings }) =>
           return;
       }
 
-      if (student.lastPaymentMonth === currentMonth) {
+      if (student.lastPaymentMonth === selectedMonth) {
           SoundSystem.playWarning(); 
           showNotification('هذا الطالب دفع بالفعل لهذا الشهر', 'warning');
           return;
       }
       
       SoundSystem.playSuccess();
-      if (isMounted.current) {
-        setIsScanning(false); 
-        initiatePayment(student);
-      }
+            if (isMounted.current) {
+                setIsScanning(false); 
+                initiatePayment(student, selectedMonth);
+            }
   };
 
-  const initiatePayment = (student) => {
-      if (isMounted.current) {
-        setConfirmingStudent(student);
-        setPaymentAmount(settings.gradeFees[student.grade] || 150);
-      }
-  };
+    const initiatePayment = (student, month) => {
+            if (isMounted.current) {
+                setConfirmingStudent(student);
+                setConfirmingMonth(month || selectedMonth);
+                setPaymentAmount(settings.gradeFees[student.grade] || 150);
+            }
+    };
 
   const handlePay = async () => {
     if (!confirmingStudent || !isMounted.current) return;
     setProcessing(true);
-        const paymentData = {
-                month: currentMonth,
-                amount: Number(paymentAmount)
-        };
+                const paymentData = {
+                                month: confirmingMonth || selectedMonth,
+                                amount: Number(paymentAmount)
+                };
     try {
       const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'students', confirmingStudent.id);
       const now = new Date();
       await updateDoc(studentRef, {
-        lastPaymentMonth: currentMonth,
-        lastPaymentDate: now.toISOString(),
+                lastPaymentMonth: paymentData.month,
+                lastPaymentDate: now.toISOString(),
         paymentHistory: arrayUnion({
-          month: currentMonth,
-                    timestamp: now.toISOString(),
+                    month: paymentData.month,
+                                        timestamp: now.toISOString(),
           amount: Number(paymentAmount)
         })
       });
@@ -1995,7 +2169,7 @@ const PaymentsManager = ({ db, appId, students, showNotification, settings }) =>
     <div className="bg-blue-50 dark:bg-indigo-900/20 p-5 sm:p-6 rounded-3xl border border-blue-100 dark:border-blue-900/40 shadow-sm">
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
               <div>
-                  <label className="text-xs text-gray-600 dark:text-gray-400 font-bold mb-2 block">الشهر</label>
+                  <label className="text-xs text-gray-600 dark:text-gray-400 font-bold mb-2 block">السنة والشهر</label>
                   <div className="flex items-center gap-2">
                       <input 
                           type="month" 
@@ -2003,8 +2177,11 @@ const PaymentsManager = ({ db, appId, students, showNotification, settings }) =>
                           onChange={e => setSelectedMonth(e.target.value)} 
                           className="flex-1 p-3 sm:p-3.5 bg-white dark:bg-slate-800 border-2 border-blue-200 dark:border-slate-700 rounded-xl outline-none font-bold text-sm focus:border-blue-500 dark:focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:focus:ring-blue-900/30 cursor-pointer transition-all" 
                       />
-                      {selectedMonth !== currentMonth && (
+                      {getMonthStatus(selectedMonth, currentMonth) === 'past' && (
                           <span className="text-[10px] bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 px-2.5 py-1 rounded-lg font-bold whitespace-nowrap">سابق</span>
+                      )}
+                      {getMonthStatus(selectedMonth, currentMonth) === 'future' && (
+                          <span className="text-[10px] bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 px-2.5 py-1 rounded-lg font-bold whitespace-nowrap">قادم</span>
                       )}
                   </div>
               </div>
@@ -2050,13 +2227,22 @@ const PaymentsManager = ({ db, appId, students, showNotification, settings }) =>
           </div>
       </div>
 
-      {/* تحذير الشهور السابقة */}
-      {selectedMonth !== currentMonth && (
+      {/* تحذير الشهور السابقة والقادمة */}
+      {getMonthStatus(selectedMonth, currentMonth) === 'past' && (
           <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex items-start gap-3">
               <AlertTriangle size={20} className="text-amber-600 shrink-0 mt-0.5" />
               <div>
-                  <p className="font-bold text-amber-900">ملاحظة مهمة</p>
-                  <p className="text-sm text-amber-700 mt-1">أنت تعرض بيانات شهر سابق. الدفعات والعمليات محدودة للشهر الحالي فقط.</p>
+                  <p className="font-bold text-amber-900">ملاحظة</p>
+                  <p className="text-sm text-amber-700 mt-1">أنت تعرض بيانات شهر سابق. الآن يمكنك تسجيل دفعات لذلك الشهر وسيتم حفظ الدفع للشهر المختار.</p>
+              </div>
+          </div>
+      )}
+      {getMonthStatus(selectedMonth, currentMonth) === 'future' && (
+          <div className="bg-blue-50 border border-blue-200 p-4 rounded-2xl flex items-start gap-3">
+              <AlertTriangle size={20} className="text-blue-600 shrink-0 mt-0.5" />
+              <div>
+                  <p className="font-bold text-blue-900">ملاحظة</p>
+                  <p className="text-sm text-blue-700 mt-1">أنت تعرض بيانات شهر قادم. يمكنك تسجيل دفعات استباقية للشهر المقبل.</p>
               </div>
           </div>
       )}
@@ -2089,10 +2275,9 @@ const PaymentsManager = ({ db, appId, students, showNotification, settings }) =>
           </div>
 
           <button 
-              onClick={() => { if (selectedMonth === currentMonth) setIsScanning(true); }} 
-              className={`bg-gray-600 dark:bg-slate-800 text-white px-4 sm:px-6 py-3 rounded-2xl shadow-lg hover:bg-gray-700 dark:hover:bg-slate-700 transition-all font-bold text-sm flex items-center justify-center gap-2 ${selectedMonth !== currentMonth ? 'opacity-50 cursor-not-allowed' : ''}`}
-              title={selectedMonth !== currentMonth ? 'مسح QR متاح فقط للشهر الحالي' : 'مسح QR للدفع السريع'}
-              disabled={selectedMonth !== currentMonth}
+              onClick={() => { setIsScanning(true); }} 
+              className={`bg-gray-600 dark:bg-slate-800 text-white px-4 sm:px-6 py-3 rounded-2xl shadow-lg hover:bg-gray-700 dark:hover:bg-slate-700 transition-all font-bold text-sm flex items-center justify-center gap-2`}
+              title={'مسح QR للدفع'}
           >
               <QrCode size={18} />
               <span className="hidden sm:inline">مسح QR</span>
@@ -2121,7 +2306,7 @@ const PaymentsManager = ({ db, appId, students, showNotification, settings }) =>
                      <button onClick={() => openWhatsApp(student.parentPhone, `مساء الخير، مع حضرتك إدارة سنتر أ/ أحمد بدر. نود تذكيركم بود بأن موعد تجديد اشتراك الشهر للطالب ${student.name} قد حان. نسعد دائماً بتواجدكم معنا. شكراً لاهتمامكم.`)} className="bg-emerald-50 text-emerald-600 p-2.5 rounded-xl hover:bg-emerald-100 border border-emerald-100">
                         <MessageCircle size={18} />
                     </button>
-                    <button onClick={() => { if (selectedMonth === currentMonth) initiatePayment(student); }} className={`bg-blue-600 text-white px-6 py-2.5 rounded-xl text-sm font-bold shadow-md hover:bg-blue-700 active:scale-95 transition-all ${selectedMonth !== currentMonth ? 'opacity-50 cursor-not-allowed' : ''}`} disabled={selectedMonth !== currentMonth} title={selectedMonth !== currentMonth ? 'التصفح للشهور السابقة فقط' : 'دفع'}>
+                    <button onClick={() => initiatePayment(student, selectedMonth)} className={`bg-blue-600 text-white px-6 py-2.5 rounded-xl text-sm font-bold shadow-md hover:bg-blue-700 active:scale-95 transition-all`} title={'دفع'}>
                         دفع
                     </button>
                 </div>
@@ -2183,10 +2368,27 @@ const PaymentsManager = ({ db, appId, students, showNotification, settings }) =>
             </div>
             <h3 className="text-xl font-bold mb-2 text-gray-800">تأكيد الدفع</h3>
             <p className="text-gray-600 mb-6 text-sm">
-                سداد اشتراك شهر <span className="font-bold text-blue-600 bg-blue-50 px-2 rounded mx-1" dir="ltr">{currentMonth}</span> 
+                سداد اشتراك شهر <span className="font-bold text-blue-600 bg-blue-50 px-2 rounded mx-1" dir="ltr">{confirmingMonth || currentMonth}</span> 
                 للطالب <br/> 
                 <span className="font-bold text-lg text-gray-900 mt-2 block">{confirmingStudent.name}</span>
             </p>
+            {confirmingMonth && confirmingMonth !== currentMonth && (
+                <div className={`border text-sm p-3 rounded-lg mb-4 ${
+                    getMonthStatus(confirmingMonth, currentMonth) === 'past' 
+                        ? 'bg-amber-50 border-amber-200 text-amber-800'
+                        : 'bg-blue-50 border-blue-200 text-blue-800'
+                }`}>
+                    <strong>
+                        {getMonthStatus(confirmingMonth, currentMonth) === 'past' 
+                            ? 'تنبيه: شهر سابق'
+                            : 'تنبيه: شهر قادم'}
+                    </strong>
+                    {getMonthStatus(confirmingMonth, currentMonth) === 'past' 
+                        ? ` أنت تسجّل دفعة لشهر سابق. سَتُحفظ كدفعة لشهر ${confirmingMonth}.`
+                        : ` أنت تسجّل دفعة استباقية للشهر القادم. سَتُحفظ كدفعة لشهر ${confirmingMonth}.`
+                    }
+                </div>
+            )}
             
             <div className="mb-6 text-right">
                 <label className="text-xs font-bold text-gray-500 mb-1 block mr-1">المبلغ المطلوب</label>
@@ -2203,9 +2405,9 @@ const PaymentsManager = ({ db, appId, students, showNotification, settings }) =>
             </div>
 
             <div className="flex gap-3">
-              <button disabled={processing} onClick={handlePay} className="flex-1 bg-blue-600 text-white py-3.5 rounded-xl font-bold flex justify-center hover:bg-blue-700 transition-colors shadow-lg shadow-blue-200">
-                {processing ? <Loader2 className="animate-spin" /> : 'تأكيد ودفع'}
-              </button>
+                            <button disabled={processing} onClick={handlePay} className="flex-1 bg-blue-600 text-white py-3.5 rounded-xl font-bold flex justify-center hover:bg-blue-700 transition-colors shadow-lg shadow-blue-200">
+                                {processing ? <Loader2 className="animate-spin" /> : `تأكيد ودفع (${confirmingMonth || currentMonth})`}
+                            </button>
               <button onClick={() => setConfirmingStudent(null)} className="flex-1 bg-gray-100 text-gray-600 py-3.5 rounded-xl font-bold hover:bg-gray-200 transition-colors">إلغاء</button>
             </div>
           </div>
@@ -2470,7 +2672,7 @@ const ExamsManager = ({ db, appId, students, showNotification, settings }) => {
 };
 
 // --- إدارة التقارير ---
-const GeneralAttendanceReport = ({ students, settings, schedules }) => {
+const GeneralAttendanceReport = ({ students, settings }) => {
     const [gradeFilter, setGradeFilter] = useState('All');
     const [groupFilter, setGroupFilter] = useState('All');
     const currentMonth = new Date().toISOString().slice(0,7);
@@ -2487,7 +2689,7 @@ const GeneralAttendanceReport = ({ students, settings, schedules }) => {
     const maxDayInMonth = selectedMonth ? getLastDayOfMonth(selectedMonth) : 31;
     const effectiveDate = selectedDay && selectedMonth ? `${selectedMonth}-${String(selectedDay).padStart(2, '0')}` : (selectedMonth ? `${selectedMonth}-01` : today);
     
-    const filteredStudents = students.filter(s => {
+    const filteredStudents = filterStudentsByMonth(students, selectedMonth).filter(s => {
         const matchesGrade = gradeFilter === 'All' ? true : s.grade === gradeFilter;
         const matchesGroup = groupFilter === 'All' ? true : s.group === groupFilter;
         return matchesGrade && matchesGroup;
@@ -2526,8 +2728,11 @@ const GeneralAttendanceReport = ({ students, settings, schedules }) => {
                                     ))}
                                 </select>
                             )}
-                            {selectedMonth !== currentMonth && (
+                            {getMonthStatus(selectedMonth, currentMonth) === 'past' && (
                                 <span className="text-[10px] bg-amber-100 text-amber-700 px-2 py-1 rounded-full font-bold">سابق</span>
+                            )}
+                            {getMonthStatus(selectedMonth, currentMonth) === 'future' && (
+                                <span className="text-[10px] bg-blue-100 text-blue-700 px-2 py-1 rounded-full font-bold">قادم</span>
                             )}
                         </div>
                     </div>
@@ -2560,7 +2765,7 @@ const GeneralAttendanceReport = ({ students, settings, schedules }) => {
                     <div>
                         <label className="text-xs text-gray-600 font-bold mb-2 block">تصدير</label>
                         <button 
-                            onClick={() => exportStudentsToCSV(filteredStudents, settings, selectedMonth, schedules)} 
+                            onClick={() => exportStudentsToCSV(filteredStudents, settings, selectedMonth)} 
                             className="w-full bg-emerald-600 text-white p-3 rounded-2xl font-bold text-sm hover:bg-emerald-700 transition-colors flex items-center justify-center gap-2"
                         >
                             <Download size={16} />
@@ -2663,7 +2868,7 @@ const GeneralAttendanceReport = ({ students, settings, schedules }) => {
 }
 
 // --- لوحة الإعدادات ---
-const SettingsPanel = ({ db, appId, settings, showNotification, role, schedules }) => {
+const SettingsPanel = ({ db, appId, settings, showNotification, role }) => {
     const [formData, setFormData] = useState({ ...settings });
     const [saving, setSaving] = useState(false);
     
@@ -2674,6 +2879,300 @@ const SettingsPanel = ({ db, appId, settings, showNotification, role, schedules 
 
     // حالة التأكيد
     const [confirmAction, setConfirmAction] = useState(null);
+
+    // حالات إعادة ضبط السنة الدراسية
+    const [resetConfirmInput, setResetConfirmInput] = useState('');
+    const [processingReset, setProcessingReset] = useState(false);
+    const [resetLog, setResetLog] = useState([]);
+    const [resetProgress, setResetProgress] = useState({ done: 0, total: 0 });
+    const RESET_CONFIRM_WORD = 'أوافق';
+
+    const appendResetLog = (msg) => setResetLog(l => [...l, `${new Date().toLocaleString('ar-EG')} - ${msg}`]);
+
+    const performAcademicYearReset = async () => {
+        console.log('performAcademicYearReset called');
+        if (processingReset) {
+            console.log('Already processing, returning');
+            return;
+        }
+        setProcessingReset(true);
+        setResetLog([]);
+        setTimeout(() => {
+            appendResetLog('بدء أرشفة البيانات التاريخية (حضور، درجات، مالية)...');
+            localBatchReset();
+        }, 100);
+    };
+
+    const promoteStudentsToNextGrade = async () => {
+        try {
+            appendResetLog('جاري جلب بيانات الطلاب...');
+            const studentsCol = collection(db, 'artifacts', appId, 'public', 'data', 'students');
+            
+            // Fetch all students
+            const allSnapshot = await getDocs(studentsCol);
+            const allStudents = allSnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+            
+            appendResetLog(`✓ تم جلب ${allStudents.length} طالب`);
+            console.log('All students fetched:', allStudents.length);
+            
+            if (allStudents.length === 0) {
+                appendResetLog('⚠ لا يوجد طلاب للترحيل');
+                return;
+            }
+            
+            // Build dynamic grade progression from settings
+            const gradeProgression = {};
+            const gradeIdToNameMap = {};
+            
+            if (settings.grades && settings.grades.length > 0) {
+                console.log('Building grade progression from settings...');
+                
+                // Create mapping of grade ID to name
+                settings.grades.forEach(g => {
+                    gradeIdToNameMap[g.id] = g.name;
+                });
+                
+                // Create progression: each grade leads to the next
+                for (let i = 0; i < settings.grades.length - 1; i++) {
+                    const currentGradeId = settings.grades[i].id;
+                    const nextGradeId = settings.grades[i + 1].id;
+                    gradeProgression[currentGradeId] = nextGradeId;
+                    console.log(`${settings.grades[i].name} → ${settings.grades[i + 1].name}`);
+                }
+                
+                // Last grade will be deleted
+                const lastGradeId = settings.grades[settings.grades.length - 1].id;
+                gradeProgression[lastGradeId] = null;
+                console.log(`${settings.grades[settings.grades.length - 1].name} → سيتم الحذف`);
+            }
+            
+            appendResetLog('✓ تم إعداد نظام الترحيل:');
+            for (let i = 0; i < settings.grades?.length - 1; i++) {
+                appendResetLog(`  ${settings.grades[i].name} → ${settings.grades[i + 1].name}`);
+            }
+            if (settings.grades?.length > 0) {
+                appendResetLog(`  ${settings.grades[settings.grades.length - 1].name} → سيتم الحذف`);
+            }
+            
+            // Log actual grades in database
+            const uniqueGrades = [...new Set(allStudents.map(s => s.grade))];
+            console.log('Unique grades in database:', uniqueGrades);
+            appendResetLog(`الصفوف الموجودة في قاعدة البيانات: ${uniqueGrades.map(g => gradeIdToNameMap[g] || g).join(', ')}`);
+            
+            let totalPromoted = 0;
+            let totalDeleted = 0;
+            let totalUnchanged = 0;
+            const batchSize = 50;
+            
+            appendResetLog('جاري معالجة الطلاب على دفعات...');
+
+            for (let i = 0; i < allStudents.length; i += batchSize) {
+                const batch = writeBatch(db);
+                const chunk = allStudents.slice(i, i + batchSize);
+                
+                let batchPromoted = 0;
+                let batchDeleted = 0;
+                
+                for (const student of chunk) {
+                    const currentGrade = student.grade || '';
+                    const nextGrade = gradeProgression[currentGrade];
+                    const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id);
+                    
+                    const currentGradeName = gradeIdToNameMap[currentGrade] || currentGrade;
+                    const nextGradeName = nextGrade ? (gradeIdToNameMap[nextGrade] || nextGrade) : 'حذف';
+                    
+                    console.log(`Processing: ${student.name} - Current: ${currentGradeName} → Next: ${nextGradeName}`);
+                    
+                    if (gradeProgression.hasOwnProperty(currentGrade)) {
+                        if (nextGrade) {
+                            // Promote to next grade
+                            batch.update(studentRef, { grade: nextGrade });
+                            batchPromoted++;
+                            totalPromoted++;
+                            console.log(`✓ Promoting ${student.name} to ${nextGradeName}`);
+                            appendResetLog(`✓ ترقية: ${student.name} من ${currentGradeName} → ${nextGradeName}`);
+                        } else if (nextGrade === null) {
+                            // Delete student from system (completed studies - last grade)
+                            batch.delete(studentRef);
+                            batchDeleted++;
+                            totalDeleted++;
+                            console.log(`✓ Deleting ${student.name} (completed)`);
+                            appendResetLog(`✓ حذف: ${student.name} من ${currentGradeName} (اكتمل التعليم)`);
+                        }
+                    } else {
+                        totalUnchanged++;
+                        console.log(`⚠ Grade not in progression: "${currentGrade}"`);
+                        appendResetLog(`⚠ صف غير معروف: ${currentGradeName} للطالب ${student.name}`);
+                    }
+                }
+                
+                console.log(`Committing batch ${Math.floor(i / batchSize) + 1}: promoted=${batchPromoted}, deleted=${batchDeleted}`);
+                await batch.commit();
+                console.log(`Batch committed successfully`);
+                
+                const batchNum = Math.floor(i / batchSize) + 1;
+                if (batchPromoted > 0 || batchDeleted > 0) {
+                    appendResetLog(`✓ دفعة #${batchNum}: ترحيل ${batchPromoted} + حذف ${batchDeleted} طالب`);
+                }
+                
+                // Small delay between batches
+                await new Promise(r => setTimeout(r, 500));
+            }
+            
+            appendResetLog('');
+            appendResetLog('✓✓✓ انتهى التوزيع الكامل:');
+            appendResetLog(`  • تمت ترقية: ${totalPromoted} طالب`);
+            appendResetLog(`  • تم حذف: ${totalDeleted} طالب`);
+            appendResetLog(`  • لم يتغير (صفوف غير معروفة): ${totalUnchanged} طالب`);
+            console.log('Promotion complete:', { totalPromoted, totalDeleted, totalUnchanged });
+        } catch (err) {
+            console.error('Promotion error:', err);
+            console.error('Error stack:', err.stack);
+            appendResetLog('✗ خطأ في ترحيل الطلاب: ' + err.message);
+            throw err;
+        }
+    };
+
+    // Local in-browser batch archiving
+    const localBatchReset = async () => {
+        console.log('localBatchReset started');
+        try {
+            const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+            console.log('Using db:', !!db, 'appId:', appId);
+            const studentsCol = collection(db, 'artifacts', appId, 'public', 'data', 'students');
+            const archivesBase = (ts) => collection(db, 'artifacts', appId, 'archives', ts, 'students');
+
+            const batchSize = 100;
+            let lastDoc = null;
+            let totalProcessed = 0;
+            let totalCount = 0;
+            const exported = [];
+
+            // Count total
+            appendResetLog('جاري عد الطلاب...');
+            try {
+                const allSnapshot = await getDocs(query(studentsCol));
+                totalCount = allSnapshot.size;
+                console.log('Total students:', totalCount);
+                setResetProgress({ done: 0, total: totalCount });
+                appendResetLog(`عدد الطلاب: ${totalCount}`);
+            } catch (e) {
+                appendResetLog('تعذر عد الطلاب، سيتم الاستمرار.');
+            }
+
+            // Process in batches
+            appendResetLog('جاري معالجة الطلاب على دفعات...');
+            let batchIndex = 0;
+            while (true) {
+                let q = query(studentsCol, limit(batchSize));
+                if (lastDoc) q = query(studentsCol, startAfter(lastDoc), limit(batchSize));
+                const snap = await getDocs(q);
+                if (snap.empty) {
+                    appendResetLog('انتهت جميع الدفعات.');
+                    break;
+                }
+
+                batchIndex++;
+                const batch = writeBatch(db);
+                const batchCount = snap.docs.length;
+
+                for (const docSnap of snap.docs) {
+                    const s = { id: docSnap.id, ...docSnap.data() };
+
+                    // Prepare archive data
+                    const archiveData = {
+                        studentId: s.id,
+                        name: s.name || '',
+                        grade: s.grade || '',
+                        group: s.group || '',
+                        phone: s.phone || '',
+                        qrCode: s.qrCode || '',
+                        createdAt: s.createdAt || '',
+                        attendanceLog: s.attendanceLog || [],
+                        quizzes: s.quizzes || [],
+                        exams: s.exams || [],
+                        paymentHistory: s.paymentHistory || [],
+                        lastPaymentMonth: s.lastPaymentMonth || '',
+                        archivedAt: new Date().toISOString()
+                    };
+
+                    // Archive to archives collection
+                    const archiveStudentsCol = archivesBase(timestamp);
+                    const archiveDocRef = doc(archiveStudentsCol, s.id);
+                    batch.set(archiveDocRef, archiveData);
+
+                    // Clear historical fields from main student
+                    const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'students', s.id);
+                    batch.update(studentRef, {
+                        attendanceLog: [],
+                        quizzes: [],
+                        exams: [],
+                        paymentHistory: [],
+                        lastPaymentMonth: ''
+                    });
+
+                    exported.push(archiveData);
+                    totalProcessed++;
+                }
+
+                // Commit batch
+                await batch.commit();
+                setResetProgress({ done: totalProcessed, total: resetProgress.total || 0 });
+                appendResetLog(`✓ دفعة #${batchIndex}: تمت معالجة ${batchCount} طالب، الإجمالي: ${totalProcessed}`);
+
+                lastDoc = snap.docs[snap.docs.length - 1];
+                // Small pause to be gentle on Firestore
+                await new Promise(r => setTimeout(r, 300));
+            }
+
+            // Generate and download JSON backup
+            appendResetLog('جاري إنشاء ملف النسخة الاحتياطية...');
+            try {
+                const backupData = {
+                    exportedAt: new Date().toISOString(),
+                    archiveTimestamp: timestamp,
+                    totalStudents: exported.length,
+                    students: exported
+                };
+                const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `backup_${timestamp}.json`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+                appendResetLog('✓ تم تحميل ملف النسخة الاحتياطية');
+            } catch (e) {
+                appendResetLog('⚠ تعذر إنشاء ملف النسخة الاحتياطية: ' + e.message);
+            }
+
+            appendResetLog('✓ انتهت عملية أرشفة البيانات بنجاح!');
+            appendResetLog('البيانات التاريخية (حضور، درجات، مالية) تم حفظها في الأرشيف.');
+            appendResetLog('');
+            
+            // Now promote students to next grade
+            appendResetLog('جاري ترحيل الطلاب للصفوف القادمة...');
+            await promoteStudentsToNextGrade();
+            
+            appendResetLog('');
+            appendResetLog('════════════════════════════════════════════════════');
+            appendResetLog('✓✓✓ انتهت جميع العمليات بنجاح! ✓✓✓');
+            appendResetLog('════════════════════════════════════════════════════');
+            appendResetLog('1️⃣  تم أرشفة البيانات التاريخية');
+            appendResetLog('2️⃣  تم ترحيل الطلاب للصفوف القادمة');
+            appendResetLog('');
+            appendResetLog('الموقع جاهز للسنة الدراسية الجديدة!');
+            showNotification('✅ تمت العملية بنجاح! — تم أرشفة البيانات وترحيل الطلاب', 'success');
+        } catch (err) {
+            console.error('Reset error:', err);
+            appendResetLog('✗ خطأ: ' + (err.message || String(err)));
+            showNotification('حدث خطأ: ' + (err.message || 'خطأ غير معروف'), 'error');
+        } finally {
+            setProcessingReset(false);
+        }
+    };
 
     if (role !== 'admin') return <div className="text-center p-10 text-gray-500">غير مصرح بالدخول</div>;
 
@@ -2821,6 +3320,9 @@ const SettingsPanel = ({ db, appId, settings, showNotification, role, schedules 
 
     return (
         <div className="max-w-2xl mx-auto w-full px-2 sm:px-0 space-y-4 sm:space-y-6">
+            {/* أداة التشخيص */}
+            <ScheduleValidator db={db} appId={appId} students={[]} />
+
             <div className="bg-white dark:bg-slate-800 p-4 sm:p-6 rounded-3xl border border-gray-100 dark:border-slate-700 shadow-sm">
                 <h2 className="text-lg sm:text-xl font-bold text-gray-800 mb-4 sm:mb-6 flex items-center gap-2">
                     <Settings className="text-blue-500" /> إعدادات النظام
@@ -2934,48 +3436,6 @@ const SettingsPanel = ({ db, appId, settings, showNotification, role, schedules 
                             />
                             <button onClick={addEvalType} className="bg-blue-600 text-white px-4 rounded-xl text-sm font-bold hover:bg-blue-700">إضافة</button>
                         </div>
-
-                        {/* إدارة الجداول الأسبوعية */}
-                        <div className="bg-gray-50 p-5 rounded-2xl border border-gray-200">
-                            <h3 className="text-sm font-bold text-gray-700 mb-4 flex items-center gap-2">
-                                <Calendar size={16}/> جدول المواعيد الأسبوعي
-                            </h3>
-                            <ScheduleManager db={db} appId={appId} settings={formData} showNotification={showNotification} />
-                        </div>
-                    </div>
-
-                    {/* قسم إدارة الجداول (المواعيد) */}
-                    <div className="bg-gray-50 p-5 rounded-2xl border border-gray-200">
-                        <h3 className="text-sm font-bold text-gray-700 mb-4 flex items-center gap-2">
-                            <Calendar size={16}/> جداول المواعيد الأسبوعية
-                        </h3>
-                        <div className="mb-4">
-                            <ScheduleManager db={db} appId={appId} settings={formData} showNotification={showNotification} />
-                        </div>
-                        <div className="flex items-center gap-3">
-                            <button onClick={async () => {
-                                if (!confirm('هل تريد ربط كل طالب بموعد المجموعة الخاص به (سيتم إضافة الحقل scheduleId لكل طالب)؟')) return;
-                                try {
-                                    const studCol = collection(db, 'artifacts', appId, 'public', 'data', 'students');
-                                    const snap = await getDocs(studCol);
-                                    let updated = 0;
-                                    for (const sd of snap.docs) {
-                                        const s = { id: sd.id, ...sd.data() };
-                                        const key = `${s.grade || 'unknown'}_${s.group || 'default'}`;
-                                        const sched = (schedules || {})[key];
-                                        if (sched) {
-                                            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', s.id), { scheduleId: sched.id });
-                                            updated++;
-                                        }
-                                    }
-                                    showNotification(`تم تحديث ${updated} طالب`);
-                                } catch (e) {
-                                    console.error(e);
-                                    showNotification('حدث خطأ أثناء الربط', 'error');
-                                }
-                            }} className="bg-amber-600 text-white px-4 py-2 rounded-xl">ربط الجداول بالطلاب</button>
-                            <div className="text-sm text-gray-500">اضغط لتعيين الحقول تلقائياً حسب الصف والمجموعة</div>
-                        </div>
                     </div>
 
                     {/* الأمان */}
@@ -3025,12 +3485,57 @@ const SettingsPanel = ({ db, appId, settings, showNotification, role, schedules 
                 onConfirm={confirmAction?.action} 
                 onCancel={() => setConfirmAction(null)} 
             />
+
+            {/* إعادة ضبط السنة الدراسية - Export + Archive + Clear */}
+            <div className="bg-red-50 dark:bg-rose-900/20 p-4 sm:p-6 rounded-3xl border border-red-200 dark:border-rose-900/40 shadow-sm">
+                <h3 className="text-lg font-bold text-rose-700 mb-2">إعادة ضبط السنة الدراسية</h3>
+                <p className="text-sm text-rose-600 mb-3">هذا الإجراء سيصدر بيانات الحضور والدرجات والمالية ثم يؤرشفها ويفرغها من سجلات التشغيل. لا يمكن التراجع عنه بسهولة.</p>
+
+                <div className="space-y-3">
+                    {!processingReset && (
+                        <div className="flex gap-2 items-center">
+                            <input placeholder={`اكتب: ${RESET_CONFIRM_WORD}`} value={resetConfirmInput} onChange={e => setResetConfirmInput(e.target.value)} className="flex-1 p-3 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl outline-none focus:border-rose-400 dark:text-white" />
+                            <button disabled={resetConfirmInput !== RESET_CONFIRM_WORD} onClick={() => {
+                                console.log('Button clicked');
+                                if (resetConfirmInput === RESET_CONFIRM_WORD) {
+                                    const confirmed = window.confirm('⚠️ هل متأكد تماماً؟\n\nسيتم حفظ جميع البيانات التاريخية (حضور، درجات، مالية) في الأرشيف وتفريغها من السجلات الحالية.\n\nالطلاب سيبقون مع بيانتهم الأساسية فقط.\n\nهذا الإجراء لا يمكن التراجع عنه بسهولة!');
+                                    if (confirmed) {
+                                        console.log('User confirmed reset');
+                                        setResetConfirmInput('');
+                                        performAcademicYearReset();
+                                    }
+                                }
+                            }} className={`px-6 py-3 rounded-xl font-bold whitespace-nowrap transition-all ${resetConfirmInput === RESET_CONFIRM_WORD ? 'bg-rose-600 text-white hover:bg-rose-700 active:scale-95' : 'bg-gray-200 text-gray-600 cursor-not-allowed'}`}>
+                                ابدأ الآن
+                            </button>
+                        </div>
+                    )}
+                    {processingReset && (
+                        <div className="p-3 bg-rose-100 dark:bg-rose-900/30 border border-rose-200 dark:border-rose-800 rounded-xl text-rose-700 dark:text-rose-300 text-sm font-semibold animate-pulse">
+                            ⏳ جاري معالجة البيانات... لا تغلق هذه الصفحة
+                        </div>
+                    )}
+
+                    <div className="text-xs text-gray-600 dark:text-gray-300">
+                        <div className="font-bold mb-2">التقدّم: {resetProgress.done} / {resetProgress.total || '؟'}</div>
+                        {resetProgress.total > 0 && (
+                            <div className="w-full bg-gray-200 dark:bg-slate-700 rounded-full h-2 mb-3 overflow-hidden">
+                                <div className="bg-rose-600 h-full transition-all duration-300" style={{ width: `${(resetProgress.done / (resetProgress.total || 1)) * 100}%` }}></div>
+                            </div>
+                        )}
+                        <div className="font-semibold mb-2">سجل العملية:</div>
+                        <div className="p-2 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-lg max-h-56 overflow-y-auto text-[11px] space-y-1">
+                            {resetLog.length === 0 ? <div className="text-gray-400">انتظر بدء العملية...</div> : resetLog.map((ln, idx) => <div key={idx} className="leading-tight text-gray-700 dark:text-gray-300 font-mono">{ln}</div>)}
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     );
 };
 
 // --- نافذة بيانات الطالب ---
-const StudentProfileModal = ({ db, appId, student, onClose, showNotification, onEdit, role, settings, schedules }) => {
+const StudentProfileModal = ({ db, appId, student, onClose, showNotification, onEdit, role, settings }) => {
     const [tab, setTab] = useState('summary');
     const [copied, setCopied] = useState(false);
     const [aiAnalysis, setAiAnalysis] = useState('');
@@ -3063,26 +3568,6 @@ const StudentProfileModal = ({ db, appId, student, onClose, showNotification, on
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
     };
-
-    const scheduleLabel = (() => {
-        if (!student) return '-';
-        const key = `${student.grade || 'unknown'}_${student.group || 'default'}`;
-        const sched = schedules?.[key] || (student.scheduleId ? schedulesListFindById(schedules, student.scheduleId) : null);
-        if (!sched) return '-';
-        const dayNames = ['أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة','سبت'];
-        return `${dayNames[sched.dayOfWeek || 0]} ${sched.startTime || ''}-${sched.endTime || ''}`;
-    })();
-
-    function schedulesListFindById(mapOrList, id) {
-        if (!mapOrList) return null;
-        // if it's a map, try values
-        if (mapOrList[id]) return mapOrList[id];
-        // try to find in array
-        if (Array.isArray(mapOrList)) return mapOrList.find(x => x.id === id) || null;
-        // try searching values
-        for (const k in mapOrList) if (mapOrList[k]?.id === id) return mapOrList[k];
-        return null;
-    }
 
     const confirmDeleteStudent = () => {
         setConfirmAction({
