@@ -1,0 +1,124 @@
+// ============================================
+// Firestore Rules - Protection Based on Subscription
+// ============================================
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper function to get subscription status
+    function hasActiveSubscription(appId, userId) {
+      let sub = get(/databases/$(database)/documents/artifacts/$(appId)/public/data/subscriptions/$(userId));
+      return sub.data != null && 
+             sub.data.status == 'active' && 
+             sub.data.expiryDate > now;
+    }
+
+    // Allow read for authenticated users
+    match /artifacts/{appId}/public/data/{document=**} {
+      allow read: if request.auth != null;
+      
+      // Allow write only if subscription is active
+      allow create, update, delete: if 
+        request.auth != null && 
+        hasActiveSubscription(appId, request.auth.uid);
+    }
+
+    // Special handling for subscriptions collection
+    match /artifacts/{appId}/public/data/subscriptions/{userId} {
+      allow read: if request.auth != null && (
+        request.auth.uid == userId || 
+        request.auth.uid == get(/databases/$(database)/documents/artifacts/$(appId)/public/data/admin).data.adminId
+      );
+      
+      // Allow subscription creation (for pending subscriptions)
+      allow create: if request.auth != null && 
+                       request.auth.uid == userId &&
+                       request.resource.data.status == 'pending';
+      
+      // Only allow Cloud Functions to update subscriptions after payment
+      allow update: if request.auth.uid == null; // Cloud Functions run without auth
+    }
+
+    // Payments collection - read for owner, write for Cloud Functions
+    match /artifacts/{appId}/public/data/payments/{paymentId} {
+      allow read: if request.auth != null && 
+                     request.resource.data.userId == request.auth.uid;
+      allow create: if request.auth.uid == null; // Cloud Functions
+    }
+
+    // Settings can be read by anyone, updated only by admin
+    match /artifacts/{appId}/public/data/settings/{document=**} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && 
+                      hasActiveSubscription(appId, request.auth.uid);
+    }
+
+    // Students - full CRUD with subscription check
+    match /artifacts/{appId}/public/data/students/{studentId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if 
+        request.auth != null && 
+        hasActiveSubscription(appId, request.auth.uid);
+    }
+
+    // Attendance - create/update with subscription check
+    match /artifacts/{appId}/public/data/attendance/{attendanceId} {
+      allow read: if request.auth != null;
+      allow create, update: if 
+        request.auth != null && 
+        hasActiveSubscription(appId, request.auth.uid);
+    }
+
+    // Expenses - full CRUD with subscription check
+    match /artifacts/{appId}/public/data/expenses/{expenseId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if 
+        request.auth != null && 
+        hasActiveSubscription(appId, request.auth.uid);
+    }
+
+    // Schedules - full CRUD with subscription check
+    match /artifacts/{appId}/public/data/schedules/{scheduleId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if 
+        request.auth != null && 
+        hasActiveSubscription(appId, request.auth.uid);
+    }
+
+    // Job processing (for background tasks)
+    match /artifacts/{appId}/jobs/{jobId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null;
+      allow update: if request.auth.uid == null; // Cloud Functions only
+    }
+
+    // Archives collection
+    match /artifacts/{appId}/archives/{archiveId}/students/{studentId} {
+      allow read: if request.auth != null && 
+                     hasActiveSubscription(appId, request.auth.uid);
+      allow create: if request.auth.uid == null; // Cloud Functions
+    }
+  }
+}
+
+/**
+ * Notes on Security Rules:
+ * 
+ * 1. READ ACCESS:
+ *    - عام للمستخدمين المصرحين
+ *    - يمكن للجميع رؤية بيانات الاشتراك الخاصة بهم فقط
+ * 
+ * 2. WRITE ACCESS (CRUD):
+ *    - مقيد بـ hasActiveSubscription() function
+ *    - يتحقق من وجود اشتراك نشط وسارٍ
+ *    - Cloud Functions يمكنها الكتابة دون قيود (للدفع)
+ * 
+ * 3. SUBSCRIPTION UPDATES:
+ *    - يتم تحديثها فقط من Cloud Functions
+ *    - لا يمكن للعميل تحديث اشتراكه مباشرة
+ * 
+ * 4. PAYMENT RECORDS:
+ *    - يمكن للمستخدم رؤية مدفوعاته فقط
+ *    - يتم إنشاؤها من Cloud Functions فقط
+ */

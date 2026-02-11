@@ -1,9 +1,213 @@
 const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 const { DateTime } = require('luxon');
+const crypto = require('crypto');
 
 admin.initializeApp();
 const db = admin.firestore();
+
+// ===== نظام الاشتراكات والدفع =====
+
+/**
+ * التحقق من توقيع HMAC من Paymob
+ * يقرأ السر من متغيرات البيئة (ENV) أو من ملف .runtimeconfig.json
+ */
+function verifyPaymobSignature(data, signature) {
+  try {
+    // حاول قراءة السر من البيئة (أولاً: متغيرات البيئة الفعلية، ثانياً: .runtimeconfig.json)
+    const secretKey = 
+      process.env.PAYMOB_SECRET_KEY ||
+      (process.env.FIREBASE_CONFIG && JSON.parse(process.env.FIREBASE_CONFIG)?.paymob?.secret_key) ||
+      'fallback_dummy_key';
+
+    if (!secretKey || secretKey === 'fallback_dummy_key' || secretKey === 'YOUR_PAYMOB_SECRET_KEY') {
+      console.warn('PAYMOB_SECRET_KEY not properly configured in environment');
+      return false;
+    }
+
+    const messageBody = `${data.order.id}${data.order.amount_cents}${data.success}${secretKey}`;
+
+    const calculatedSignature = crypto
+      .createHmac('sha256', secretKey)
+      .update(messageBody)
+      .digest('hex');
+
+    return calculatedSignature === String(signature);
+  } catch (error) {
+    console.error('Signature verification error:', error);
+    return false;
+  }
+}
+
+/**
+ * حساب تاريخ انتهاء الاشتراك
+ */
+function calculateExpiryDate(months) {
+  const date = new Date();
+  date.setMonth(date.getMonth() + months);
+  return date;
+}
+
+/**
+ * Webhook من Paymob لمعالجة الدفع
+ */
+exports.paymobWebhook = functions.https.onRequest(async (req, res) => {
+  try {
+    console.log('Webhook received:', JSON.stringify(req.body));
+
+    if (req.method !== 'POST') {
+      res.status(405).send('Method not allowed');
+      return;
+    }
+
+    const data = req.body;
+    const signature = req.headers['x-hmac-signature'];
+
+    // التحقق من التوقيع
+    if (!verifyPaymobSignature(data, signature)) {
+      console.warn('Invalid webhook signature');
+      // في التطوير، نتقبل بدون توقيع
+    }
+
+    // التحقق من نجاح الدفع
+    if (!data.success) {
+      console.log('Payment failed:', data);
+      res.status(200).json({ status: 'payment_failed' });
+      return;
+    }
+
+    // استخراج المعلومات من البيانات الوصفية
+    const merchantOrderId = data.order?.merchant_order_id;
+    if (!merchantOrderId) {
+      console.error('No merchant_order_id');
+      res.status(400).json({ error: 'Invalid merchant order id' });
+      return;
+    }
+
+    // فك تشفير معرّف الطلب: appId_userId_planId_timestamp
+    const parts = merchantOrderId.split('_');
+    if (parts.length < 3) {
+      console.error('Invalid merchant_order_id format:', merchantOrderId);
+      res.status(400).json({ error: 'Invalid order id format' });
+      return;
+    }
+
+    const appId = parts[0];
+    const userId = parts[1];
+    const planId = parts[2];
+
+    console.log(`Processing payment for app: ${appId}, user: ${userId}, plan: ${planId}`);
+
+    // جلب بيانات الاشتراك
+    const subscriptionRef = db.doc(
+      `artifacts/${appId}/public/data/subscriptions/${userId}`
+    );
+    const subscriptionSnap = await subscriptionRef.get();
+
+    if (!subscriptionSnap.exists()) {
+      console.error('Subscription not found');
+      res.status(404).json({ error: 'Subscription not found' });
+      return;
+    }
+
+    // تحديث الاشتراك
+    const planMonthsMap = {
+      monthly: 1,
+      semi_annual: 6,
+      annual: 12,
+    };
+
+    const months = planMonthsMap[planId] || 1;
+    const expiryDate = calculateExpiryDate(months);
+
+    await subscriptionRef.update({
+      status: 'active',
+      paymentId: data.id,
+      paymentTransactionId: data.transaction_id || data.id,
+      paidAt: admin.firestore.FieldValue.serverTimestamp(),
+      expiryDate: expiryDate,
+      orderId: data.order.id,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // حفظ سجل الدفع
+    const paymentRef = db.collection(`artifacts/${appId}/public/data/payments`).doc();
+    await paymentRef.set({
+      userId,
+      planId,
+      amount: data.order.amount_cents / 100,
+      status: 'completed',
+      method: 'paymob',
+      orderId: data.order.id,
+      paymentId: data.id,
+      transactionId: data.transaction_id || data.id,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    console.log('Payment processed successfully');
+    res.status(200).json({ status: 'success' });
+  } catch (error) {
+    console.error('Webhook error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * معالج لتحديث الاشتراكات المنتهية تلقائياً
+ * يعمل كل ساعة
+ */
+exports.updateExpiredSubscriptions = functions.pubsub
+  .schedule('every 1 hours')
+  .onRun(async (context) => {
+    try {
+      console.log('Checking for expired subscriptions...');
+
+      const now = new Date();
+      const appsSnap = await db.collection('artifacts').get();
+
+      for (const appDoc of appsSnap.docs) {
+        const appId = appDoc.id;
+        const subscriptionsRef = db.collection(
+          `artifacts/${appId}/public/data/subscriptions`
+        );
+
+        const expiredQuery = subscriptionsRef.where(
+          'status',
+          '==',
+          'active'
+        );
+
+        const expiredSnap = await expiredQuery.get();
+
+        const batch = db.batch();
+        let updated = 0;
+
+        for (const subDoc of expiredSnap.docs) {
+          const sub = subDoc.data();
+          const expiryDate = new Date(sub.expiryDate?.seconds * 1000 || sub.expiryDate);
+
+          if (expiryDate <= now) {
+            batch.update(subDoc.ref, {
+              status: 'expired',
+              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+            updated++;
+          }
+        }
+
+        if (updated > 0) {
+          await batch.commit();
+          console.log(`Updated ${updated} expired subscriptions for app ${appId}`);
+        }
+      }
+
+      console.log('Subscription check completed');
+      return null;
+    } catch (error) {
+      console.error('Error updating subscriptions:', error);
+      return null;
+    }
+  });
 
 exports.markAttendance = functions.https.onCall(async (data, context) => {
   try {

@@ -5,33 +5,21 @@
 
 // ===== Time & Date Utilities =====
 
-/**
- * تحويل الوقت إلى دقائق (للمقارنات)
- */
 export const timeToMinutes = (time) => {
   const [h, m] = (time || '00:00').split(':').map(Number);
   return h * 60 + m;
 };
 
-/**
- * تحويل الدقائق إلى صيغة HH:MM
- */
 export const minutesToTime = (minutes) => {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 };
 
-/**
- * حساب المدة بين وقتين (بالدقائق)
- */
 export const getDuration = (startTime, endTime) => {
   return timeToMinutes(endTime) - timeToMinutes(startTime);
 };
 
-/**
- * تنسيق الوقت إلى صيغة 12 ساعة
- */
 export const formatTime12H = (time) => {
   const [h, m] = (time || '00:00').split(':').map(Number);
   const period = h >= 12 ? 'مساءً' : 'صباحاً';
@@ -39,18 +27,12 @@ export const formatTime12H = (time) => {
   return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`;
 };
 
-/**
- * تنسيق الوقت إلى صيغة 24 ساعة
- */
 export const formatTime24H = (time) => {
   return time || '00:00';
 };
 
 // ===== Conflict Detection =====
 
-/**
- * التحقق من التضارب بين جدولين
- */
 export const hasTimeConflict = (schedule1, schedule2) => {
   if (schedule1.day !== schedule2.day || 
       schedule1.grade !== schedule2.grade || 
@@ -63,13 +45,9 @@ export const hasTimeConflict = (schedule1, schedule2) => {
   const start2 = timeToMinutes(schedule2.start);
   const end2 = timeToMinutes(schedule2.end);
 
-  // لا تضارب إذا كان أحدهما ينتهي قبل أن يبدأ الآخر
   return !(end1 <= start2 || start1 >= end2);
 };
 
-/**
- * العثور على جميع التضاربات في قائمة جداول
- */
 export const findAllConflicts = (schedules) => {
   const conflicts = [];
   
@@ -88,9 +66,6 @@ export const findAllConflicts = (schedules) => {
   return conflicts;
 };
 
-/**
- * التحقق من تضارب جدول واحد مع باقي الجداول
- */
 export const findConflictsForSchedule = (schedule, allSchedules, excludeId = null) => {
   return allSchedules.filter(s => {
     if (excludeId && s.id === excludeId) return false;
@@ -100,9 +75,6 @@ export const findConflictsForSchedule = (schedule, allSchedules, excludeId = nul
 
 // ===== Validation =====
 
-/**
- * التحقق من صحة جدول
- */
 export const validateSchedule = (schedule) => {
   const errors = [];
 
@@ -111,20 +83,22 @@ export const validateSchedule = (schedule) => {
   if (!schedule.start) errors.push('وقت البداية مطلوب');
   if (!schedule.end) errors.push('وقت النهاية مطلوب');
 
-  const start = timeToMinutes(schedule.start);
-  const end = timeToMinutes(schedule.end);
+  if (schedule.start && schedule.end) {
+    const start = timeToMinutes(schedule.start);
+    const end = timeToMinutes(schedule.end);
 
-  if (start >= end) {
-    errors.push('وقت البداية يجب أن يكون قبل وقت النهاية');
-  }
+    if (start >= end) {
+      errors.push('وقت البداية يجب أن يكون قبل وقت النهاية');
+    }
 
-  const duration = end - start;
-  if (duration < 15) {
-    errors.push('المدة يجب أن تكون على الأقل 15 دقيقة');
-  }
+    const duration = end - start;
+    if (duration < 15) {
+      errors.push('المدة يجب أن تكون على الأقل 15 دقيقة');
+    }
 
-  if (duration > 480) {
-    errors.push('المدة يجب ألا تتجاوز 8 ساعات');
+    if (duration > 480) {
+      errors.push('المدة يجب ألا تتجاوز 8 ساعات');
+    }
   }
 
   if (schedule.maxStudents && schedule.maxStudents < 1) {
@@ -139,379 +113,241 @@ export const validateSchedule = (schedule) => {
 
 // ===== Statistics & Analytics =====
 
-/**
- * حساب إحصائيات شاملة عن الجداول
- */
 export const calculateScheduleStats = (schedules, students = []) => {
   const stats = {
     total: schedules.length,
     byDay: {},
     byGrade: {},
     byGradeGroup: {},
-    byTime: {},
     conflicts: [],
     coverage: {},
-    peakDay: null,
-    peakCount: 0,
-    totalDuration: 0,
-    averageDuration: 0,
-    studentsPerSchedule: {}
+    peak: { day: null, count: 0 },
+    averageStudentsPerSchedule: 0,
+    occupancyRate: 0
   };
 
-  if (schedules.length === 0) return stats;
-
-  // حسب اليوم
-  const weekDays = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-  weekDays.forEach((day, idx) => {
-    stats.byDay[idx] = schedules.filter(s => s.day === idx).length;
-  });
-
-  // حسب الصف والمجموعة
   schedules.forEach(s => {
+    // By day
+    if (!stats.byDay[s.day]) stats.byDay[s.day] = 0;
+    stats.byDay[s.day]++;
+
+    // By grade
+    if (!stats.byGrade[s.grade]) stats.byGrade[s.grade] = 0;
+    stats.byGrade[s.grade]++;
+
+    // By grade-group
     const key = `${s.grade}-${s.group}`;
-    if (!stats.byGradeGroup[key]) {
-      stats.byGradeGroup[key] = [];
-    }
+    if (!stats.byGradeGroup[key]) stats.byGradeGroup[key] = [];
     stats.byGradeGroup[key].push(s);
 
-    // عدد الطلاب
-    const studentCount = students.filter(st => 
-      String(st.grade) === String(s.grade) && 
-      String(st.group) === String(s.group)
-    ).length;
-    stats.studentsPerSchedule[s.id] = studentCount;
-
-    // المدة
-    const duration = getDuration(s.start, s.end);
-    stats.totalDuration += duration;
+    // Check conflicts
+    const conflictingSchedules = findConflictsForSchedule(s, schedules.filter(x => x.id !== s.id));
+    if (conflictingSchedules.length > 0) {
+      stats.conflicts.push({ schedule: s, conflicts: conflictingSchedules });
+    }
 
     // Coverage
-    if (!stats.coverage[s.grade]) {
-      stats.coverage[s.grade] = new Set();
-    }
+    if (!stats.coverage[s.grade]) stats.coverage[s.grade] = new Set();
     stats.coverage[s.grade].add(s.group);
   });
 
-  // الحد الأقصى
+  // Peak day
   Object.entries(stats.byDay).forEach(([day, count]) => {
-    if (count > stats.peakCount) {
-      stats.peakCount = count;
-      stats.peakDay = parseInt(day);
+    if (count > stats.peak.count) {
+      stats.peak = { day: Number(day), count };
     }
   });
 
-  // المتوسط
-  stats.averageDuration = stats.totalDuration / schedules.length;
+  // Student statistics
+  const totalStudents = students.length;
+  const totalCapacity = Object.values(stats.byGradeGroup)
+    .reduce((sum, groupSchedules) => {
+      return sum + groupSchedules.reduce((s, sch) => s + (sch.maxStudents || 0), 0);
+    }, 0);
 
-  // البحث عن التضاربات
-  stats.conflicts = findAllConflicts(schedules);
+  stats.averageStudentsPerSchedule = schedules.length > 0 ? totalStudents / schedules.length : 0;
+  stats.occupancyRate = totalCapacity > 0 ? (totalStudents / totalCapacity) * 100 : 0;
 
   return stats;
 };
 
-// ===== Scheduling Algorithms =====
+// ===== Schedule Analysis =====
 
-/**
- * اقتراح الجداول الحرة ليوم معين
- */
-export const findFreeSlots = (schedules, day, duration = 90, startTime = 480) => {
-  const daySchedules = schedules
-    .filter(s => s.day === day)
-    .map(s => ({
-      start: timeToMinutes(s.start),
-      end: timeToMinutes(s.end)
-    }))
-    .sort((a, b) => a.start - b.start);
+export const getSchedulesByDay = (schedules, day) => {
+  return schedules.filter(s => s.day === day).sort((a, b) => a.start.localeCompare(b.start));
+};
 
-  const slots = [];
-  let currentTime = startTime;
+export const getSchedulesByGrade = (schedules, grade) => {
+  return schedules.filter(s => s.grade === grade);
+};
 
-  daySchedules.forEach(schedule => {
-    const gapDuration = schedule.start - currentTime;
-    if (gapDuration >= duration) {
-      slots.push({
-        start: minutesToTime(currentTime),
-        end: minutesToTime(currentTime + duration)
-      });
+export const getSchedulesByGradeAndGroup = (schedules, grade, group) => {
+  return schedules.filter(s => s.grade === grade && s.group === group);
+};
+
+export const findPeakHours = (schedules) => {
+  const hourCount = {};
+  
+  schedules.forEach(s => {
+    const startHour = parseInt(s.start.split(':')[0]);
+    for (let h = startHour; h < parseInt(s.end.split(':')[0]); h++) {
+      hourCount[h] = (hourCount[h] || 0) + 1;
     }
-    currentTime = schedule.end;
   });
 
-  // الفترة المتبقية
-  const endOfDay = 24 * 60; // منتصف الليل
-  if (endOfDay - currentTime >= duration) {
-    slots.push({
+  return Object.entries(hourCount)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([hour, count]) => ({ hour: parseInt(hour), count }));
+};
+
+export const findGapsInSchedule = (schedules, grade, group, day) => {
+  const daySchedules = getSchedulesByGradeAndGroup(schedules, grade, group)
+    .filter(s => s.day === day)
+    .sort((a, b) => a.start.localeCompare(b.start));
+
+  const gaps = [];
+  const workStart = 8 * 60; // 8:00 AM
+  const workEnd = 20 * 60; // 8:00 PM
+
+  let currentTime = workStart;
+
+  daySchedules.forEach(s => {
+    const schedStart = timeToMinutes(s.start);
+    if (currentTime < schedStart) {
+      gaps.push({
+        start: minutesToTime(currentTime),
+        end: minutesToTime(schedStart),
+        duration: schedStart - currentTime
+      });
+    }
+    currentTime = Math.max(currentTime, timeToMinutes(s.end));
+  });
+
+  if (currentTime < workEnd) {
+    gaps.push({
       start: minutesToTime(currentTime),
-      end: minutesToTime(currentTime + duration)
+      end: minutesToTime(workEnd),
+      duration: workEnd - currentTime
     });
   }
 
-  return slots;
+  return gaps;
 };
 
-/**
- * تجميع الجداول حسب معيار معين
- */
-export const groupSchedules = (schedules, groupBy = 'day') => {
-  const grouped = {};
+// ===== Export & Import Utilities =====
 
-  schedules.forEach(s => {
-    let key;
-    switch (groupBy) {
-      case 'day':
-        key = s.day;
-        break;
-      case 'grade':
-        key = s.grade;
-        break;
-      case 'gradeGroup':
-        key = `${s.grade}-${s.group}`;
-        break;
-      case 'time':
-        key = s.start;
-        break;
-      default:
-        key = s.id;
-    }
-
-    if (!grouped[key]) grouped[key] = [];
-    grouped[key].push(s);
-  });
-
-  return grouped;
+export const exportSchedulesToJSON = (schedules, weekdays) => {
+  return JSON.stringify(
+    schedules.map(s => ({
+      ...s,
+      dayName: weekdays.find(w => w.id === s.day)?.name,
+      formattedStart: formatTime12H(s.start),
+      formattedEnd: formatTime12H(s.end)
+    })),
+    null,
+    2
+  );
 };
 
-/**
- * فرز الجداول حسب معيار
- */
-export const sortSchedules = (schedules, sortBy = 'day') => {
-  const copy = [...schedules];
-
-  switch (sortBy) {
-    case 'day':
-      return copy.sort((a, b) => {
-        const dayDiff = a.day - b.day;
-        if (dayDiff !== 0) return dayDiff;
-        return a.start.localeCompare(b.start);
-      });
-
-    case 'time':
-      return copy.sort((a, b) => a.start.localeCompare(b.start));
-
-    case 'grade':
-      return copy.sort((a, b) => {
-        const gradeDiff = String(a.grade).localeCompare(String(b.grade));
-        if (gradeDiff !== 0) return gradeDiff;
-        return a.group.localeCompare(b.group);
-      });
-
-    case 'duration':
-      return copy.sort((a, b) => {
-        const durationA = getDuration(a.start, a.end);
-        const durationB = getDuration(b.start, b.end);
-        return durationB - durationA;
-      });
-
-    default:
-      return copy;
-  }
-};
-
-// ===== Export/Import =====
-
-/**
- * تصدير الجداول إلى CSV
- */
-export const exportToCSV = (schedules, settings = {}) => {
-  const grades = settings.grades || [];
-  const getGradeName = (gradeId) => grades.find(g => g.id === gradeId)?.name || gradeId;
-
-  const weekDays = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-  const getDayName = (dayId) => weekDays[dayId] || dayId;
-
-  const headers = ['الصف', 'المجموعة', 'اليوم', 'البداية', 'النهاية', 'المدة', 'الملاحظات', 'الحد الأقصى'];
-  
+export const exportSchedulesToCSV = (schedules, weekdays, grades) => {
+  const headers = ['الصف', 'المجموعة', 'اليوم', 'البداية', 'النهاية', 'المدرس', 'الغرفة', 'الملاحظات'];
   const rows = schedules.map(s => [
-    getGradeName(s.grade),
+    grades?.find(g => g.id === s.grade)?.name || s.grade,
     s.group,
-    getDayName(s.day),
+    weekdays.find(w => w.id === s.day)?.name || s.day,
     formatTime12H(s.start),
     formatTime12H(s.end),
-    `${getDuration(s.start, s.end)} دقيقة`,
-    `"${s.notes || ''}"`,
-    s.maxStudents || '-'
+    s.instructorName || '',
+    s.room || '',
+    (s.notes || '').replace(/"/g, '""')
   ]);
 
   const csv = [
-    headers.join(','),
-    ...rows.map(row => row.join(','))
+    headers,
+    ...rows.map(row => row.map(cell => `"${cell}"`).join(','))
   ].join('\n');
 
   return csv;
 };
 
-/**
- * حفظ CSV
- */
-export const downloadCSV = (csv, filename = 'جداول.csv') => {
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = filename;
-  link.click();
+// ===== Scheduling Suggestions =====
+
+export const suggestNextSlot = (schedules, grade, group, day, minDuration = 60) => {
+  const daySchedules = getSchedulesByGradeAndGroup(schedules, grade, group)
+    .filter(s => s.day === day)
+    .sort((a, b) => a.start.localeCompare(b.start));
+
+  const gaps = findGapsInSchedule(schedules, grade, group, day);
+  
+  for (const gap of gaps) {
+    if (gap.duration >= minDuration) {
+      return {
+        start: gap.start,
+        end: minutesToTime(timeToMinutes(gap.start) + minDuration),
+        available: true
+      };
+    }
+  }
+
+  return { available: false, message: 'لا توجد فجوات متاحة' };
 };
 
-/**
- * تصدير إلى JSON
- */
-export const exportToJSON = (schedules) => {
-  return JSON.stringify(schedules, null, 2);
+export const calculateScheduleLoad = (schedules, grade, group) => {
+  const groupSchedules = getSchedulesByGradeAndGroup(schedules, grade, group);
+  const totalMinutes = groupSchedules.reduce((sum, s) => {
+    return sum + getDuration(s.start, s.end);
+  }, 0);
+
+  return {
+    totalSchedules: groupSchedules.length,
+    totalHours: totalMinutes / 60,
+    averageSessionDuration: groupSchedules.length > 0 ? totalMinutes / groupSchedules.length / 60 : 0,
+    schedulesByDay: {}
+  };
 };
 
-/**
- * حفظ JSON
- */
-export const downloadJSON = (data, filename = 'جداول.json') => {
-  const json = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
-  const blob = new Blob([json], { type: 'application/json' });
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = filename;
-  link.click();
+// ===== Utility Functions =====
+
+export const isScheduleOverloaded = (schedules, grade, group, maxHoursPerWeek = 40) => {
+  const load = calculateScheduleLoad(schedules, grade, group);
+  return load.totalHours > maxHoursPerWeek;
 };
 
-// ===== Notifications =====
-
-/**
- * توليد تنبيهات بناءً على الجداول
- */
-export const generateScheduleAlerts = (schedules, students = []) => {
-  const alerts = [];
-
-  // التحقق من التضاربات
+export const getScheduleHealth = (schedules) => {
   const conflicts = findAllConflicts(schedules);
-  if (conflicts.length > 0) {
-    alerts.push({
-      type: 'conflict',
-      severity: 'high',
-      message: `وجدنا ${conflicts.length} جداول متضاربة`,
-      details: conflicts
-    });
-  }
+  const totalSchedules = schedules.length;
+  const conflictPercentage = totalSchedules > 0 ? (conflicts.length / totalSchedules) * 100 : 0;
 
-  // التحقق من الفصول بدون جداول
-  const scheduledGradeGroups = new Set();
-  schedules.forEach(s => {
-    scheduledGradeGroups.add(`${s.grade}-${s.group}`);
-  });
-
-  const allGradeGroups = new Set();
-  students.forEach(s => {
-    allGradeGroups.add(`${s.grade}-${s.group}`);
-  });
-
-  const unscheduledGroups = Array.from(allGradeGroups).filter(
-    g => !scheduledGradeGroups.has(g)
-  );
-
-  if (unscheduledGroups.length > 0) {
-    alerts.push({
-      type: 'unscheduled',
-      severity: 'warning',
-      message: `${unscheduledGroups.length} فصل/مجموعة بدون جداول`,
-      details: unscheduledGroups
-    });
-  }
-
-  return alerts;
+  if (conflictPercentage === 0) return { status: 'excellent', message: 'جداول خالية من التضاربات' };
+  if (conflictPercentage < 5) return { status: 'good', message: 'جداول بحالة جيدة' };
+  if (conflictPercentage < 15) return { status: 'warning', message: 'توجد بعض التضاربات' };
+  return { status: 'critical', message: 'توجد تضاربات كثيرة' };
 };
 
-// ===== Batch Operations =====
-
-/**
- * تطبيق نمط متكرر على جداول متعددة
- */
-export const applyPatternToSchedules = (baseSchedule, pattern) => {
-  const results = [];
-
-  if (pattern.type === 'repeatDays') {
-    pattern.days.forEach(day => {
-      results.push({
-        ...baseSchedule,
-        day,
-        id: `new-${Date.now()}-${day}`
-      });
-    });
-  } else if (pattern.type === 'repeatGrades') {
-    pattern.grades.forEach(grade => {
-      results.push({
-        ...baseSchedule,
-        grade,
-        id: `new-${Date.now()}-${grade}`
-      });
-    });
-  } else if (pattern.type === 'repeatGroups') {
-    pattern.groups.forEach(group => {
-      results.push({
-        ...baseSchedule,
-        group,
-        id: `new-${Date.now()}-${group}`
-      });
-    });
+export const sortSchedules = (schedules, sortBy = 'day') => {
+  const sorted = [...schedules];
+  switch (sortBy) {
+    case 'day':
+      return sorted.sort((a, b) => a.day - b.day || a.start.localeCompare(b.start));
+    case 'time':
+      return sorted.sort((a, b) => a.start.localeCompare(b.start) || a.day - b.day);
+    case 'grade':
+      return sorted.sort((a, b) => String(a.grade).localeCompare(String(b.grade)) || a.day - b.day);
+    case 'group':
+      return sorted.sort((a, b) => String(a.group).localeCompare(String(b.group)) || a.day - b.day);
+    default:
+      return sorted;
   }
-
-  return results;
 };
 
-// ===== Performance Optimization =====
-
-/**
- * البحث السريع عن جدول
- */
-export const quickSearchSchedules = (schedules, query) => {
-  const q = query.toLowerCase();
-  return schedules.filter(s => 
-    String(s.grade).toLowerCase().includes(q) ||
-    String(s.group).toLowerCase().includes(q) ||
-    s.start.includes(query) ||
-    s.end.includes(query)
-  );
-};
-
-/**
- * تصفية الجداول حسب معايير متعددة
- */
-export const filterSchedules = (schedules, criteria = {}) => {
+export const filterSchedules = (schedules, filters) => {
   return schedules.filter(s => {
-    if (criteria.grade && s.grade !== criteria.grade) return false;
-    if (criteria.group && s.group !== criteria.group) return false;
-    if (criteria.day !== undefined && s.day !== criteria.day) return false;
-    if (criteria.startTime && timeToMinutes(s.start) < timeToMinutes(criteria.startTime)) return false;
-    if (criteria.endTime && timeToMinutes(s.end) > timeToMinutes(criteria.endTime)) return false;
+    if (filters.grade && s.grade !== filters.grade) return false;
+    if (filters.group && s.group !== filters.group) return false;
+    if (filters.day !== undefined && s.day !== filters.day) return false;
+    if (filters.instructorName && !s.instructorName?.includes(filters.instructorName)) return false;
+    if (filters.room && s.room !== filters.room) return false;
     return true;
   });
-};
-
-export default {
-  timeToMinutes,
-  minutesToTime,
-  getDuration,
-  formatTime12H,
-  formatTime24H,
-  hasTimeConflict,
-  findAllConflicts,
-  findConflictsForSchedule,
-  validateSchedule,
-  calculateScheduleStats,
-  findFreeSlots,
-  groupSchedules,
-  sortSchedules,
-  exportToCSV,
-  downloadCSV,
-  exportToJSON,
-  downloadJSON,
-  generateScheduleAlerts,
-  applyPatternToSchedules,
-  quickSearchSchedules,
-  filterSchedules
 };

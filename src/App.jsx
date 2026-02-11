@@ -65,11 +65,19 @@ import {
     Printer,
     Moon,
     Sun,
+    CreditCard,
 } from 'lucide-react';
 import { formatTime12H as formatTime12HUtil } from './utils/scheduleUtils';
 import { initializeOptimizations } from './optimizations';
 import ScheduleManager from './components/ScheduleManager';
 import ScheduleValidator from './components/ScheduleValidator';
+import { useSubscription } from './hooks/useSubscription';
+import Subscription from './components/Subscription';
+import {
+  SubscriptionAlert,
+  ProtectedButton,
+  ProtectedInput,
+} from './components/SubscriptionGuard';
 
 // --- تهيئة Firebase ---
 const firebaseConfig = {
@@ -85,6 +93,21 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 const appId = "center-ahmed-badr"; // اكتب أي اسم يعبر عن سنترك هنا
+
+// معالجة آمنة لأخطاء Firebase MessagePort
+if (typeof window !== 'undefined') {
+  // Override the message port error handler in Firebase's internal storage
+  // تجاهل أخطاء "message port closed" من Firebase Storage
+  if (navigator.serviceWorker) {
+    navigator.serviceWorker.ready
+      .then(() => {
+        // Service Worker موجود - لا توجد مشكلة
+      })
+      .catch(() => {
+        // Service Worker غير متاح - لا توجد مشكلة
+      });
+  }
+}
 
 // --- إعدادات Gemini API ---
 const apiKey = "AIzaSyBErHoK_4ZnAZxk_BZsAtHUEOP-QsF0c5E"; 
@@ -373,6 +396,66 @@ const exportStudentsToCSV = async (students, settings, monthForFilename) => {
     }
 };
 
+const exportStudentBasicData = async (students, settings) => {
+    // تصدير البيانات الأساسية للطلاب فقط (بدون حالة الحضور)
+    try {
+        const XLSX = await import('xlsx');
+
+        // الترتيب: الصف تصاعدي، المجموعة تصاعدية، ثم الاسم العربي ترتيب أبجدي (بدون تكرار)
+        const collator = new Intl.Collator('ar', { sensitivity: 'base' });
+        const uniqueStudents = Array.from(
+          new Map(students.map(s => [s.id, s])).values()
+        ).sort((a, b) => {
+            const ga = Number(a.grade || 0), gb = Number(b.grade || 0);
+            if (ga !== gb) return ga - gb;
+            if ((a.group||'') !== (b.group||'')) return (a.group||'').localeCompare(b.group||'');
+            return collator.compare(a.name || '', b.name || '');
+        });
+
+        // إنشاء صفوف البيانات الأساسية فقط
+        const rows = uniqueStudents.map(s => ({
+            'اسم الطالب': s.name,
+            'الصف': settings.grades?.find(g => g.id === s.grade)?.name || s.grade,
+            'المجموعة': s.group,
+            'كود الطالب': s.qrCode,
+            'رقم الطالب': s.phone || '-',
+            'رقم ولي الأمر': s.parentPhone || '-'
+        }));
+
+        // إنشاء ورقة العمل
+        const ws = XLSX.utils.json_to_sheet(rows);
+        
+        // تعيين عرض الأعمدة
+        ws['!cols'] = [
+            { wch: 16 },  // اسم الطالب
+            { wch: 14 },  // الصف
+            { wch: 10 },  // المجموعة
+            { wch: 12 },  // كود الطالب
+            { wch: 14 },  // رقم الطالب
+            { wch: 14 }   // رقم ولي الأمر
+        ];
+
+        // إضافة صف العنوان في الأعلى
+        const titleRow = [['بيانات الطلاب']];
+        XLSX.utils.sheet_add_aoa(ws, titleRow, { origin: 'A1' });
+
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'البيانات');
+
+        // إضافة UTF-8 BOM للدعم الكامل للعربية
+        const BOM = '\uFEFF';
+        const csv = XLSX.utils.sheet_to_csv(ws);
+        const blob = new Blob([BOM + csv], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `بيانات-الطلاب-${new Date().toLocaleDateString('ar-EG')}.csv`;
+        link.click();
+
+    } catch (e) {
+        console.error(e);
+    }
+};
+
 const ConfirmDialog = ({ isOpen, message, onConfirm, onCancel }) => {
     if (!isOpen) return null;
     return (
@@ -477,6 +560,45 @@ async function analyzeStudentPerformance(student) {
   }
 }
 
+// --- مكون ErrorBoundary صغير لعرض أخطاء وقت التشغيل بدلاً من الشاشة الفارغة ---
+class ErrorBoundary extends React.Component {
+    constructor(props) {
+        super(props);
+        this.state = { hasError: false, error: null, info: null };
+    }
+
+    static getDerivedStateFromError(error) {
+        return { hasError: true, error };
+    }
+
+    componentDidCatch(error, info) {
+        // سجل الخطأ للمطور
+        console.error('ErrorBoundary caught:', error, info);
+        this.setState({ info });
+    }
+
+    reset = () => this.setState({ hasError: false, error: null, info: null });
+
+    render() {
+        if (!this.state.hasError) return this.props.children;
+
+        return (
+            <div className="p-6 max-w-3xl mx-auto bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-800">
+                <h3 className="text-lg font-bold text-red-800 dark:text-red-200">حدث خطأ أثناء تحميل الصفحة</h3>
+                <p className="text-sm text-red-700 dark:text-red-300 mt-2">{this.state.error?.message || 'خطأ غير متوقع'}</p>
+                <div className="mt-4 flex gap-2">
+                    <button onClick={this.reset} className="px-3 py-2 bg-white dark:bg-gray-800 border rounded-md">أعد المحاولة</button>
+                    <button onClick={() => window.location.reload()} className="px-3 py-2 bg-red-600 text-white rounded-md">إعادة تحميل</button>
+                </div>
+                <details className="mt-4 text-xs text-gray-600 dark:text-gray-300">
+                    <summary>تفاصيل الخطأ (للمطور)</summary>
+                    <pre className="whitespace-pre-wrap">{this.state.info?.componentStack}</pre>
+                </details>
+            </div>
+        );
+    }
+}
+
 // --- المكون الرئيسي للتطبيق ---
 export default function PhysicsCenterManager() {
   const [user, setUser] = useState(null);
@@ -497,6 +619,15 @@ export default function PhysicsCenterManager() {
 
   // Hamburger menu state
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [userPhone, setUserPhone] = useState('');
+  
+  // ============ إضافة Subscription Hook ============
+  const {
+    subscription,
+    subscriptionStatus,
+    isActive: isSubscriptionActive,
+    refreshSubscription,
+  } = useSubscription(db, appId, user?.uid);
   
   const defaultSettings = {
       gradeFees: { '1': 150, '2': 200, '3': 250 },
@@ -843,6 +974,15 @@ export default function PhysicsCenterManager() {
                       <span>إدارة المواعيد</span>
                       {view === 'schedules' && <span className="mr-auto w-1.5 h-1.5 bg-white rounded-full" />}
                     </button>
+
+                    <button
+                      onClick={() => { setView('subscription'); setMobileMenuOpen(false); }}
+                      className={`w-full flex items-center gap-3 px-4 py-3.5 text-sm font-semibold transition-all duration-200 ${view === 'subscription' ? 'bg-gradient-to-r from-blue-600 to-indigo-600 dark:from-blue-700 dark:to-indigo-700 text-white shadow-md' : 'text-gray-700 dark:text-gray-300 hover:bg-gradient-to-r hover:from-blue-50 hover:to-indigo-50 dark:hover:from-blue-900/30 dark:hover:to-indigo-900/30'}`}
+                    >
+                      <CreditCard size={18} className="shrink-0" />
+                      <span>💳 الاشتراك في النظام</span>
+                      {view === 'subscription' && <span className="mr-auto w-1.5 h-1.5 bg-white rounded-full" />}
+                    </button>
                   </div>
 
                   {/* Admin Section */}
@@ -962,6 +1102,9 @@ export default function PhysicsCenterManager() {
 
       {/* Main Content */}
     <main className="col-span-1 lg:col-span-1 row-span-1 w-full px-2 xs:px-3 sm:px-4 md:px-5 py-3 sm:py-4 md:py-5 overflow-y-auto animate-in fade-in duration-300 pb-28 sm:pb-32 lg:pb-0">
+                {/* Subscription Status Alert */}
+                {subscriptionStatus && <SubscriptionAlert status={subscriptionStatus.status} daysRemaining={subscriptionStatus.daysRemaining} onRenew={() => setView('subscription')} />}
+                
                 {showExportReminder && (
                     <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-900/40 text-amber-700 dark:text-amber-300 p-3 sm:p-4 rounded-xl sm:rounded-2xl mb-3 sm:mb-4 flex flex-col xs:flex-row items-start xs:items-center justify-between gap-2 sm:gap-3 text-xs sm:text-sm">
                                 <div className="font-medium flex-1">
@@ -984,7 +1127,7 @@ export default function PhysicsCenterManager() {
                     </div>
                 )}
 
-                {view === 'dashboard' && <Dashboard stats={stats} setView={setView} students={students} settings={systemSettings} />}
+                {view === 'dashboard' && <Dashboard stats={stats} setView={setView} students={students} settings={systemSettings} expenses={expenses} />}
         {view === 'students' && <StudentsManager db={db} appId={appId} showNotification={showNotification} students={students} role={role} settings={systemSettings} />}
         {view === 'attendance' && <AttendanceScanner db={db} appId={appId} students={students} showNotification={showNotification} />}
         {view === "schedules" && <ScheduleManager db={db} appId={appId} settings={systemSettings} students={students} />}
@@ -993,6 +1136,19 @@ export default function PhysicsCenterManager() {
         {view === 'exams' && <ExamsManager db={db} appId={appId} students={students} showNotification={showNotification} settings={systemSettings} />}
         {view === 'report' && <GeneralAttendanceReport students={students} settings={systemSettings} />}
         {view === 'settings' && <SettingsPanel db={db} appId={appId} settings={systemSettings} showNotification={showNotification} role={role} />}
+                {view === 'subscription' && (
+                    <ErrorBoundary>
+                        <Subscription
+                            subscription={subscription}
+                            appId={appId}
+                            userId={user?.uid}
+                            userEmail={user?.email || 'demo@center.com'}
+                            userPhone={userPhone}
+                            onSubscriptionUpdate={() => refreshSubscription()}
+                            onClose={() => setView('dashboard')}
+                        />
+                    </ErrorBoundary>
+                )}
       </main>
 
             {/* Mobile Nav (floating modern bar) */}
@@ -1015,6 +1171,7 @@ export default function PhysicsCenterManager() {
         <SidebarButton icon={QrCode} label="الماسح الضوئي (QR)" active={view === 'attendance'} onClick={() => setView('attendance')} />
         {role === 'admin' && <SidebarButton icon={Clock} label="إدارة المواعيد" active={view === 'schedules'} onClick={() => setView('schedules')} />}
         <SidebarButton icon={DollarSign} label="الاشتراكات المالية" active={view === 'payments'} onClick={() => setView('payments')} />
+        <SidebarButton icon={CreditCard} label="💳 الاشتراك في النظام" active={view === 'subscription'} onClick={() => setView('subscription')} />
         {role === 'admin' && <SidebarButton icon={TrendingDown} label="المصروفات" active={view === 'expenses'} onClick={() => setView('expenses')} />}
         <div className="flex-1"></div>
         {role === 'admin' && <SidebarButton icon={Settings} label="إعدادات النظام" active={view === 'settings'} onClick={() => setView('settings')} />}
@@ -1064,12 +1221,35 @@ const SidebarButton = ({ icon: Icon, label, active, onClick }) => (
   </button>
 );
 
-const Dashboard = ({ stats, setView, students = [], settings = {} }) => {
+const Dashboard = ({ stats, setView, students = [], settings = {}, expenses = [] }) => {
     const currentMonth = new Date().toISOString().slice(0,7);
     const [selectedMonth, setSelectedMonth] = useState(currentMonth);
+    const [financialMonth, setFinancialMonth] = useState(currentMonth);
     const [gradeFilter, setGradeFilter] = useState('All');
     const [groupFilter, setGroupFilter] = useState('All');
     const [showAllHonor, setShowAllHonor] = useState(false);
+
+    // حساب البيانات المالية للشهر المختار
+    const financialStats = useMemo(() => {
+        const paidStudents = students.filter(s => s.lastPaymentMonth === financialMonth);
+        let totalRevenue = 0;
+        paidStudents.forEach(s => {
+            const paymentRecord = s.paymentHistory?.find(p => p.month === financialMonth);
+            totalRevenue += paymentRecord?.amount ? Number(paymentRecord.amount) : 0;
+        });
+
+        const monthExpenses = expenses
+            .filter(e => e.date && e.date.startsWith(financialMonth))
+            .reduce((sum, item) => sum + Number(item.amount), 0);
+
+        const netProfit = totalRevenue - monthExpenses;
+
+        return {
+            revenue: totalRevenue,
+            expenses: monthExpenses,
+            netProfit: netProfit
+        };
+    }, [students, financialMonth, expenses]);
 
     const honorCandidates = filterStudentsByMonth(students || [], selectedMonth).filter(s => {
         const matchesGrade = gradeFilter === 'All' ? true : s.grade === gradeFilter;
@@ -1108,12 +1288,20 @@ const Dashboard = ({ stats, setView, students = [], settings = {} }) => {
                             </div>
                             <div>
                                 <h3 className="text-2xl font-bold text-gray-900 dark:text-white">لوحة التحكم المالي</h3>
-                                <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">إدارة شاملة للإيرادات والمصروفات — هذا الشهر</p>
+                                <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">إدارة شاملة للإيرادات والمصروفات — {new Date(financialMonth + '-01').toLocaleDateString('ar-EG', { month: 'long', year: 'numeric' })}</p>
                             </div>
                         </div>
-                        <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-indigo-100 dark:bg-indigo-900/30 rounded-full">
-                            <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse"></div>
-                            <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">محدّث الآن</span>
+                        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 w-full sm:w-auto sm:gap-4">
+                            <input 
+                                type="month" 
+                                value={financialMonth} 
+                                onChange={e => setFinancialMonth(e.target.value)} 
+                                className="p-2.5 px-3 bg-white dark:bg-slate-800 border-2 border-indigo-200 dark:border-indigo-700/50 rounded-xl outline-none text-sm cursor-pointer hover:border-indigo-400 dark:hover:border-indigo-600 focus:border-indigo-500 dark:focus:border-indigo-500 transition-colors shadow-sm"
+                            />
+                            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-indigo-100 dark:bg-indigo-900/30 rounded-full">
+                                <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse"></div>
+                                <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">محدّث الآن</span>
+                            </div>
                         </div>
                     </div>
 
@@ -1128,7 +1316,7 @@ const Dashboard = ({ stats, setView, students = [], settings = {} }) => {
                                 <span className="text-xs font-bold px-2.5 py-1 bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 rounded-lg">↑ صاعد</span>
                             </div>
                             <div className="text-xs text-gray-600 dark:text-gray-400 font-medium mb-1">إجمالي الدخل</div>
-                            <div className="text-3xl font-extrabold text-emerald-700 dark:text-emerald-200 mb-2">{stats.revenue}</div>
+                            <div className="text-3xl font-extrabold text-emerald-700 dark:text-emerald-200 mb-2">{financialStats.revenue}</div>
                             <div className="text-xs text-gray-600 dark:text-gray-400">جنيه مصري</div>
                         </div>
 
@@ -1141,32 +1329,32 @@ const Dashboard = ({ stats, setView, students = [], settings = {} }) => {
                                 <span className="text-xs font-bold px-2.5 py-1 bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300 rounded-lg">↓ نازل</span>
                             </div>
                             <div className="text-xs text-gray-600 dark:text-gray-400 font-medium mb-1">إجمالي المصروفات</div>
-                            <div className="text-3xl font-extrabold text-rose-700 dark:text-rose-200 mb-2">{stats.expenses}</div>
+                            <div className="text-3xl font-extrabold text-rose-700 dark:text-rose-200 mb-2">{financialStats.expenses}</div>
                             <div className="text-xs text-gray-600 dark:text-gray-400">جنيه مصري</div>
                         </div>
 
                         {/* Net Profit Card */}
                         <div className={`group p-6 rounded-2xl border-2 transition-all duration-300 cursor-pointer hover:shadow-xl dark:hover:shadow-xl ${
-                            stats.netProfit >= 0 
+                            financialStats.netProfit >= 0 
                                 ? 'bg-gradient-to-br from-blue-50 to-indigo-50 dark:from-blue-900/20 dark:to-indigo-900/20 border-blue-200 dark:border-blue-700/50 hover:border-blue-400 dark:hover:border-blue-600 dark:hover:shadow-blue-900/30'
                                 : 'bg-gradient-to-br from-amber-50 to-orange-50 dark:from-amber-900/20 dark:to-orange-900/20 border-amber-200 dark:border-amber-700/50 hover:border-amber-400 dark:hover:border-amber-600 dark:hover:shadow-amber-900/30'
                         }`}>
                             <div className="flex items-start justify-between mb-3">
                                 <div className={`p-3 rounded-xl group-hover:scale-110 transition-transform ${
-                                    stats.netProfit >= 0
+                                    financialStats.netProfit >= 0
                                         ? 'bg-indigo-100 dark:bg-indigo-900/40'
                                         : 'bg-amber-100 dark:bg-amber-900/40'
                                 }`}>
-                                    <PieChart className={stats.netProfit >= 0 ? 'text-indigo-600 dark:text-indigo-300' : 'text-amber-600 dark:text-amber-300'} size={24} />
+                                    <PieChart className={financialStats.netProfit >= 0 ? 'text-indigo-600 dark:text-indigo-300' : 'text-amber-600 dark:text-amber-300'} size={24} />
                                 </div>
                                 <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${
-                                    stats.netProfit >= 0
+                                    financialStats.netProfit >= 0
                                         ? 'bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300'
                                         : 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300'
-                                }`}>{stats.netProfit >= 0 ? '↗ موجب' : '↙ سالب'}</span>
+                                }`}>{financialStats.netProfit >= 0 ? '↗ موجب' : '↙ سالب'}</span>
                             </div>
                             <div className="text-xs text-gray-600 dark:text-gray-400 font-medium mb-1">صافي الرصيد</div>
-                            <div className={`text-3xl font-extrabold mb-2 ${stats.netProfit >= 0 ? 'text-indigo-700 dark:text-indigo-200' : 'text-amber-700 dark:text-amber-200'}`}>{stats.netProfit}</div>
+                            <div className={`text-3xl font-extrabold mb-2 ${financialStats.netProfit >= 0 ? 'text-indigo-700 dark:text-indigo-200' : 'text-amber-700 dark:text-amber-200'}`}>{financialStats.netProfit}</div>
                             <div className="text-xs text-gray-600 dark:text-gray-400">بعد المصروفات</div>
                         </div>
                     </div>
@@ -1188,7 +1376,7 @@ const Dashboard = ({ stats, setView, students = [], settings = {} }) => {
                             <div>
                                 <div className="flex justify-between items-center mb-2">
                                     <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">الإيرادات</span>
-                                    <span className="text-sm font-bold text-emerald-600 dark:text-emerald-300">{stats.revenue} ج.م</span>
+                                    <span className="text-sm font-bold text-emerald-600 dark:text-emerald-300">{financialStats.revenue} ج.م</span>
                                 </div>
                                 <div className="w-full h-5 bg-gray-200 dark:bg-slate-700/50 rounded-full overflow-hidden shadow-inner">
                                     <div className="h-full bg-gradient-to-r from-emerald-400 to-emerald-600 dark:from-emerald-500 dark:to-emerald-400 transition-all duration-500 rounded-full w-full shadow-lg shadow-emerald-400/30"></div>
@@ -1199,10 +1387,10 @@ const Dashboard = ({ stats, setView, students = [], settings = {} }) => {
                             <div>
                                 <div className="flex justify-between items-center mb-2">
                                     <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">المصروفات</span>
-                                    <span className="text-sm font-bold text-rose-600 dark:text-rose-300">{stats.expenses} ج.م</span>
+                                    <span className="text-sm font-bold text-rose-600 dark:text-rose-300">{financialStats.expenses} ج.م</span>
                                 </div>
                                 <div className="w-full h-5 bg-gray-200 dark:bg-slate-700/50 rounded-full overflow-hidden shadow-inner">
-                                    <div className="h-full bg-gradient-to-r from-rose-400 to-rose-600 dark:from-rose-500 dark:to-rose-400 transition-all duration-500 rounded-full shadow-lg shadow-rose-400/30" style={{ width: `${Math.min((stats.expenses / (stats.revenue || 1)) * 100, 100)}%` }}></div>
+                                    <div className="h-full bg-gradient-to-r from-rose-400 to-rose-600 dark:from-rose-500 dark:to-rose-400 transition-all duration-500 rounded-full shadow-lg shadow-rose-400/30" style={{ width: `${Math.min((financialStats.expenses / (financialStats.revenue || 1)) * 100, 100)}%` }}></div>
                                 </div>
                             </div>
 
@@ -1210,14 +1398,14 @@ const Dashboard = ({ stats, setView, students = [], settings = {} }) => {
                             <div>
                                 <div className="flex justify-between items-center mb-2">
                                     <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">صافي الربح</span>
-                                    <span className={`text-sm font-bold ${stats.netProfit >= 0 ? 'text-indigo-600 dark:text-indigo-300' : 'text-amber-600 dark:text-amber-300'}`}>{stats.netProfit} ج.م</span>
+                                    <span className={`text-sm font-bold ${financialStats.netProfit >= 0 ? 'text-indigo-600 dark:text-indigo-300' : 'text-amber-600 dark:text-amber-300'}`}>{financialStats.netProfit} ج.م</span>
                                 </div>
                                 <div className="w-full h-5 bg-gray-200 dark:bg-slate-700/50 rounded-full overflow-hidden shadow-inner">
                                     <div className={`h-full transition-all duration-500 rounded-full shadow-lg ${
-                                        stats.netProfit >= 0
+                                        financialStats.netProfit >= 0
                                             ? 'bg-gradient-to-r from-indigo-400 to-indigo-600 dark:from-indigo-500 dark:to-indigo-400 shadow-indigo-400/30'
                                             : 'bg-gradient-to-r from-amber-400 to-amber-600 dark:from-amber-500 dark:to-amber-400 shadow-amber-400/30'
-                                    }`} style={{ width: `${Math.min((Math.abs(stats.netProfit) / (stats.revenue || 1)) * 100, 100)}%` }}></div>
+                                    }`} style={{ width: `${Math.min((Math.abs(financialStats.netProfit) / (financialStats.revenue || 1)) * 100, 100)}%` }}></div>
                                 </div>
                             </div>
                         </div>
@@ -1227,11 +1415,11 @@ const Dashboard = ({ stats, setView, students = [], settings = {} }) => {
                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                                 <div className="text-center p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-700/50">
                                     <div className="text-xs text-gray-600 dark:text-gray-400 mb-1">نسبة المصروفات</div>
-                                    <div className="text-xl font-bold text-emerald-700 dark:text-emerald-300">{stats.revenue > 0 ? Math.round((stats.expenses / stats.revenue) * 100) : 0}%</div>
+                                    <div className="text-xl font-bold text-emerald-700 dark:text-emerald-300">{financialStats.revenue > 0 ? Math.round((financialStats.expenses / financialStats.revenue) * 100) : 0}%</div>
                                 </div>
                                 <div className="text-center p-3 rounded-xl bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-700/50">
                                     <div className="text-xs text-gray-600 dark:text-gray-400 mb-1">هامش الربح</div>
-                                    <div className="text-xl font-bold text-indigo-700 dark:text-indigo-300">{stats.revenue > 0 ? Math.round(((stats.revenue - stats.expenses) / stats.revenue) * 100) : 0}%</div>
+                                    <div className="text-xl font-bold text-indigo-700 dark:text-indigo-300">{financialStats.revenue > 0 ? Math.round(((financialStats.revenue - financialStats.expenses) / financialStats.revenue) * 100) : 0}%</div>
                                 </div>
                                 <div className="text-center p-3 rounded-xl bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-700/50">
                                     <div className="text-xs text-gray-600 dark:text-gray-400 mb-1">غير مسددين</div>
@@ -1534,7 +1722,7 @@ const StudentsManager = ({ db, appId, showNotification, students, role, settings
             <p className="text-xs text-gray-400 mt-1">إجمالي: {students.length} طالب</p>
         </div>
         <div className="flex flex-wrap gap-2">
-            <button onClick={() => exportStudentsToCSV(students, settings, new Date().toISOString().slice(0,7))} className="bg-emerald-50 text-emerald-600 px-4 py-2.5 sm:py-3 rounded-xl font-bold text-xs sm:text-sm hover:bg-emerald-100 transition-colors flex items-center gap-2 border border-emerald-100 min-h-[44px] no-tap-highlight active-scale">
+            <button onClick={() => exportStudentBasicData(students, settings)} className="bg-emerald-50 text-emerald-600 px-4 py-2.5 sm:py-3 rounded-xl font-bold text-xs sm:text-sm hover:bg-emerald-100 transition-colors flex items-center gap-2 border border-emerald-100 min-h-[44px] no-tap-highlight active-scale">
                 <Download size={18} /> Excel تصدير
             </button>
             <button onClick={() => {setEditingStudent(null); setIsFormOpen(true);}} className="bg-blue-600 text-white px-4 py-2.5 sm:py-3 rounded-xl shadow-md hover:bg-blue-700 flex items-center gap-2 font-bold text-xs sm:text-sm transition-transform min-h-[44px] no-tap-highlight active-scale">
@@ -1589,7 +1777,7 @@ const StudentsManager = ({ db, appId, showNotification, students, role, settings
 
       {/* Removed print receipt UI from Students list — printing belongs to PaymentsManager */}
 
-      {isFormOpen && <StudentForm db={db} appId={appId} onClose={() => setIsFormOpen(false)} showNotification={showNotification} editingStudent={editingStudent} settings={settings} />}
+      {isFormOpen && <StudentForm db={db} appId={appId} onClose={() => setIsFormOpen(false)} showNotification={showNotification} editingStudent={editingStudent} settings={settings} isSubscriptionActive={isSubscriptionActive} />}
       {viewProfileStudent && <StudentProfileModal db={db} appId={appId} student={viewProfileStudent} onClose={() => setViewProfileStudent(null)} showNotification={showNotification} onEdit={() => { setEditingStudent(viewProfileStudent); setViewProfileStudent(null); setIsFormOpen(true); }} role={role} settings={settings} />}
     </div>
   );
@@ -2135,6 +2323,12 @@ const PaymentsManager = ({ db, appId, students, showNotification, settings }) =>
     };
 
   const handlePay = async () => {
+    if (!isSubscriptionActive) {
+      showNotification('اشتراكك انتهى - يرجى تجديد الاشتراك لتسجيل الدفعات', 'error');
+      setConfirmingStudent(null);
+      setView('subscription');
+      return;
+    }
     if (!confirmingStudent || !isMounted.current) return;
     setProcessing(true);
                 const paymentData = {
@@ -2672,9 +2866,61 @@ const ExamsManager = ({ db, appId, students, showNotification, settings }) => {
 };
 
 // --- إدارة التقارير ---
+// دالة للتعرف على الحصة السابقة (آخر حصة انتهت)
+const getPreviousSession = () => {
+    const now = new Date();
+    const currentDayOfWeek = now.getDay();
+    const currentHours = now.getHours();
+    const currentMinutes = now.getMinutes();
+    const currentTimeInMinutes = currentHours * 60 + currentMinutes;
+    
+    const allSchedules = window._schedulesCache || [];
+    
+    // البحث عن آخر حصة انتهت (قبل الوقت الحالي)
+    const sessionsBefore = allSchedules
+        .filter(schedule => {
+            const [endH, endM] = schedule.end.split(':').map(Number);
+            const endTimeInMinutes = endH * 60 + endM;
+            return schedule.day === currentDayOfWeek && endTimeInMinutes <= currentTimeInMinutes;
+        })
+        .sort((a, b) => {
+            const [aEndH, aEndM] = a.end.split(':').map(Number);
+            const [bEndH, bEndM] = b.end.split(':').map(Number);
+            const aEndTime = aEndH * 60 + aEndM;
+            const bEndTime = bEndH * 60 + bEndM;
+            return bEndTime - aEndTime; // ترتيب تنازلي
+        });
+    
+    return sessionsBefore.length > 0 ? sessionsBefore[0] : null;
+};
+
+// دالة للحصول على غيابات الحصة السابقة
+const getPreviousSessionAbsentees = (students, settings) => {
+    const session = getPreviousSession();
+    if (!session) return null;
+    
+    const today = new Date().toISOString().split('T')[0];
+    const studentsInSession = students.filter(s => 
+        s.grade === session.grade && s.group === session.group
+    );
+    
+    const absentees = studentsInSession.filter(s => 
+        !(s.attendanceLog || []).includes(today)
+    );
+    
+    return {
+        session,
+        absentees,
+        presentCount: studentsInSession.length - absentees.length,
+        totalCount: studentsInSession.length,
+        today
+    };
+};
+
 const GeneralAttendanceReport = ({ students, settings }) => {
     const [gradeFilter, setGradeFilter] = useState('All');
     const [groupFilter, setGroupFilter] = useState('All');
+    const [showPreviousSessionModal, setShowPreviousSessionModal] = useState(false);
     const currentMonth = new Date().toISOString().slice(0,7);
     const [selectedMonth, setSelectedMonth] = useState(currentMonth);
     const today = new Date().toISOString().split('T')[0];
@@ -2686,17 +2932,40 @@ const GeneralAttendanceReport = ({ students, settings }) => {
         return new Date(year, month, 0).getDate();
     };
     
+    // دالة للحصول على رقم اليوم من التاريخ (0 = الأحد، 6 = السبت)
+    const getDayOfWeek = (dateString) => {
+        const date = new Date(dateString + 'T00:00:00');
+        return date.getDay();
+    };
+    
     const maxDayInMonth = selectedMonth ? getLastDayOfMonth(selectedMonth) : 31;
     const effectiveDate = selectedDay && selectedMonth ? `${selectedMonth}-${String(selectedDay).padStart(2, '0')}` : (selectedMonth ? `${selectedMonth}-01` : today);
+    const effectiveDayOfWeek = getDayOfWeek(effectiveDate); // رقم اليوم من الأسبوع
+    
+    // الحصول على جميع الجداول المتاحة
+    const allSchedules = window._schedulesCache || [];
+    
+    // دالة للتحقق من أن الطالب لديه جدول في اليوم المحدد
+    const hasScheduleOnDay = (student) => {
+        return allSchedules.some(schedule => 
+            schedule.day === effectiveDayOfWeek &&
+            schedule.grade === student.grade &&
+            schedule.group === student.group
+        );
+    };
     
     const filteredStudents = filterStudentsByMonth(students, selectedMonth).filter(s => {
         const matchesGrade = gradeFilter === 'All' ? true : s.grade === gradeFilter;
         const matchesGroup = groupFilter === 'All' ? true : s.group === groupFilter;
         return matchesGrade && matchesGroup;
     });
-    const present = filteredStudents.filter(s => (s.attendanceLog || []).some(d => d === effectiveDate));
-    const absent = filteredStudents.filter(s => !(s.attendanceLog || []).some(d => d === effectiveDate));
-    const attendancePercentage = filteredStudents.length > 0 ? Math.round((present.length / filteredStudents.length) * 100) : 0;
+    
+    // الطلاب الذين لديهم جدول في اليوم المحدد فقط
+    const studentsWithScheduleOnDay = filteredStudents.filter(hasScheduleOnDay);
+    
+    const present = studentsWithScheduleOnDay.filter(s => (s.attendanceLog || []).some(d => d === effectiveDate));
+    const absent = studentsWithScheduleOnDay.filter(s => !(s.attendanceLog || []).some(d => d === effectiveDate));
+    const attendancePercentage = studentsWithScheduleOnDay.length > 0 ? Math.round((present.length / studentsWithScheduleOnDay.length) * 100) : 0;
 
     return (
         <div className="space-y-6">
@@ -2763,15 +3032,26 @@ const GeneralAttendanceReport = ({ students, settings }) => {
                         </select>
                     </div>
                     <div>
-                        <label className="text-xs text-gray-600 font-bold mb-2 block">تصدير</label>
-                        <button 
-                            onClick={() => exportStudentsToCSV(filteredStudents, settings, selectedMonth)} 
-                            className="w-full bg-emerald-600 text-white p-3 rounded-2xl font-bold text-sm hover:bg-emerald-700 transition-colors flex items-center justify-center gap-2"
-                        >
-                            <Download size={16} />
-                            <span className="hidden sm:inline">تصدير Excel</span>
-                            <span className="sm:hidden">Excel</span>
-                        </button>
+                        <label className="text-xs text-gray-600 font-bold mb-2 block">تقرير الحضور</label>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                            <button 
+                                onClick={() => exportStudentsToCSV(filteredStudents, settings, selectedMonth)} 
+                                className="flex-1 bg-blue-600 text-white p-3 rounded-2xl font-bold text-sm hover:bg-blue-700 transition-colors flex items-center justify-center gap-2"
+                            >
+                                <Download size={16} />
+                                <span className="hidden sm:inline">تصدير الحضور</span>
+                                <span className="sm:hidden">الحضور</span>
+                            </button>
+                            <button 
+                                onClick={() => setShowPreviousSessionModal(true)} 
+                                className="flex-1 bg-rose-600 text-white p-3 rounded-2xl font-bold text-sm hover:bg-rose-700 transition-colors flex items-center justify-center gap-2"
+                                title="عرض غياب الحصة السابقة"
+                            >
+                                <AlertCircle size={16} />
+                                <span className="hidden sm:inline">غياب السابق</span>
+                                <span className="sm:hidden">غياب</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -2783,7 +3063,7 @@ const GeneralAttendanceReport = ({ students, settings }) => {
                         <Check className="text-emerald-600" size={20} />
                     </div>
                     <p className="text-4xl font-bold text-emerald-700">{present.length}</p>
-                    <p className="text-xs text-emerald-600 mt-2">من {filteredStudents.length} طالب</p>
+                    <p className="text-xs text-emerald-600 mt-2">من {studentsWithScheduleOnDay.length} طالب لديهم حصة</p>
                 </div>
                 <div className="bg-rose-50 p-6 rounded-3xl border border-rose-100 shadow-sm hover:shadow-md transition-shadow">
                     <div className="flex items-center justify-between mb-2">
@@ -2791,7 +3071,7 @@ const GeneralAttendanceReport = ({ students, settings }) => {
                         <X className="text-rose-600" size={20} />
                     </div>
                     <p className="text-4xl font-bold text-rose-700">{absent.length}</p>
-                    <p className="text-xs text-rose-600 mt-2">من {filteredStudents.length} طالب</p>
+                    <p className="text-xs text-rose-600 mt-2">من {studentsWithScheduleOnDay.length} طالب لديهم حصة</p>
                 </div>
                 <div className="bg-blue-50 p-6 rounded-3xl border border-blue-100 shadow-sm hover:shadow-md transition-shadow">
                     <div className="flex items-center justify-between mb-2">
@@ -2799,7 +3079,7 @@ const GeneralAttendanceReport = ({ students, settings }) => {
                         <TrendingUp className="text-blue-600" size={20} />
                     </div>
                     <p className="text-4xl font-bold text-blue-700">{attendancePercentage}%</p>
-                    <p className="text-xs text-blue-600 mt-2">من إجمالي الطلاب</p>
+                    <p className="text-xs text-blue-600 mt-2">من الطلاب المقررين اليوم</p>
                 </div>
             </div>
 
@@ -2822,7 +3102,7 @@ const GeneralAttendanceReport = ({ students, settings }) => {
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100">
-                            {filteredStudents.sort((a,b) => a.name.localeCompare(b.name)).map(s => {
+                            {studentsWithScheduleOnDay.sort((a,b) => a.name.localeCompare(b.name)).map(s => {
                                 const isPresent = s.attendanceLog?.includes(effectiveDate);
                                 // البحث عن اسم الصف للعرض
                                 const gradeName = settings.grades?.find(g => g.id === s.grade)?.name || s.grade;
@@ -2859,10 +3139,132 @@ const GeneralAttendanceReport = ({ students, settings }) => {
                         </tbody>
                     </table>
                 </div>
-                {filteredStudents.length === 0 && (
-                    <div className="p-4 sm:p-8 text-center text-gray-400 text-sm">لا يوجد طلاب يطابقون الفلتر المختار</div>
+                {studentsWithScheduleOnDay.length === 0 && (
+                    <div className="p-4 sm:p-8 text-center text-gray-400 text-sm">
+                        {filteredStudents.length === 0 ? 'لا يوجد طلاب يطابقون الفلتر المختار' : 'لا يوجد طلاب لديهم جدول في هذا اليوم'}
+                    </div>
                 )}
             </div>
+
+            {/* Modal: Previous Session Absentees */}
+            {showPreviousSessionModal && (
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+                    <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-auto">
+                        {(() => {
+                            const sessionData = getPreviousSessionAbsentees(students, settings);
+                            
+                            if (!sessionData) {
+                                return (
+                                    <div className="p-6 text-center">
+                                        <AlertCircle size={48} className="mx-auto text-amber-500 mb-4" />
+                                        <h3 className="text-xl font-bold text-gray-800 dark:text-white mb-2">لا توجد حصة سابقة</h3>
+                                        <p className="text-gray-600 dark:text-gray-400 mb-6">لم تنتهِ أي حصة في هذا اليوم من اليوم</p>
+                                        <button
+                                            onClick={() => setShowPreviousSessionModal(false)}
+                                            className="px-6 py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition-colors"
+                                        >
+                                            إغلاق
+                                        </button>
+                                    </div>
+                                );
+                            }
+
+                            const { session, absentees, presentCount, totalCount } = sessionData;
+                            const gradeName = settings.grades?.find(g => g.id === session.grade)?.name || session.grade;
+                            const dayName = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'][session.day];
+
+                            return (
+                                <div>
+                                    {/* Header */}
+                                    <div className="p-6 bg-gradient-to-r from-rose-50 to-orange-50 dark:from-rose-900/20 dark:to-orange-900/20 border-b border-rose-200 dark:border-rose-900/30 flex items-start justify-between">
+                                        <div>
+                                            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">
+                                                غياب الحصة السابقة
+                                            </h2>
+                                            <p className="text-sm text-gray-600 dark:text-gray-400">
+                                                {dayName} • {session.start} - {session.end}
+                                            </p>
+                                            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                                                صف {gradeName} • مجموعة {session.group}
+                                            </p>
+                                        </div>
+                                        <button
+                                            onClick={() => setShowPreviousSessionModal(false)}
+                                            className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                                        >
+                                            <X size={24} />
+                                        </button>
+                                    </div>
+
+                                    {/* Stats */}
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 p-6 border-b border-gray-200 dark:border-slate-700">
+                                        <div className="bg-emerald-50 dark:bg-emerald-900/20 p-4 rounded-2xl">
+                                            <p className="text-xs text-emerald-600 dark:text-emerald-400 font-bold">الحاضرون</p>
+                                            <p className="text-2xl font-bold text-emerald-700 dark:text-emerald-300">{presentCount}</p>
+                                        </div>
+                                        <div className="bg-rose-50 dark:bg-rose-900/20 p-4 rounded-2xl">
+                                            <p className="text-xs text-rose-600 dark:text-rose-400 font-bold">الغائبون</p>
+                                            <p className="text-2xl font-bold text-rose-700 dark:text-rose-300">{absentees.length}</p>
+                                        </div>
+                                        <div className="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-2xl">
+                                            <p className="text-xs text-blue-600 dark:text-blue-400 font-bold">الإجمالي</p>
+                                            <p className="text-2xl font-bold text-blue-700 dark:text-blue-300">{totalCount}</p>
+                                        </div>
+                                    </div>
+
+                                    {/* Absentees List */}
+                                    <div className="p-6">
+                                        {absentees.length === 0 ? (
+                                            <div className="text-center py-8">
+                                                <CheckCircle size={48} className="mx-auto text-emerald-500 mb-3" />
+                                                <p className="text-lg font-bold text-gray-800 dark:text-white">جميع الطلاب حاضرون! 🎉</p>
+                                                <p className="text-sm text-gray-600 dark:text-gray-400 mt-2">لا يوجد غيابات في الحصة السابقة</p>
+                                            </div>
+                                        ) : (
+                                            <div className="space-y-3">
+                                                <h3 className="font-bold text-gray-800 dark:text-white mb-4">قائمة الغيابات ({absentees.length}):</h3>
+                                                {absentees.map((student, idx) => (
+                                                    <div
+                                                        key={student.id}
+                                                        className="flex items-center justify-between p-4 bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-900/30 rounded-2xl hover:shadow-md transition-shadow"
+                                                    >
+                                                        <div className="flex items-center gap-3 flex-1">
+                                                            <div className="w-8 h-8 rounded-full bg-rose-500 text-white flex items-center justify-center font-bold text-sm">
+                                                                {idx + 1}
+                                                            </div>
+                                                            <div>
+                                                                <p className="font-bold text-gray-900 dark:text-white">{student.name}</p>
+                                                                <p className="text-xs text-gray-600 dark:text-gray-400">رقم الهاتف: {student.parentPhone || 'غير محدد'}</p>
+                                                            </div>
+                                                        </div>
+                                                        <button
+                                                            onClick={() => openWhatsApp(student.parentPhone, `نحيطكم علماً بأن الطالب ${student.name} كان غائباً في الحصة السابقة.`)}
+                                                            className="p-2.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white transition-colors"
+                                                            title="إرسال تنبيه لولي الأمر"
+                                                        >
+                                                            <MessageCircle size={18} />
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Footer Actions */}
+                                    <div className="p-6 bg-gray-50 dark:bg-slate-800 border-t border-gray-200 dark:border-slate-700 flex gap-3 justify-end">
+                                        <button
+                                            onClick={() => setShowPreviousSessionModal(false)}
+                                            className="px-6 py-3 bg-gray-200 dark:bg-slate-700 text-gray-800 dark:text-white rounded-xl font-bold hover:bg-gray-300 dark:hover:bg-slate-600 transition-colors"
+                                        >
+                                            إغلاق
+                                        </button>
+                                    </div>
+                                </div>
+                            );
+                        })()}
+                    </div>
+                </div>
+            )}
         </div>
     )
 }
@@ -4102,7 +4504,7 @@ const StudentProfileModal = ({ db, appId, student, onClose, showNotification, on
     )
 }
 
-const StudentForm = ({ db, appId, onClose, showNotification, editingStudent, settings }) => {
+const StudentForm = ({ db, appId, onClose, showNotification, editingStudent, settings, isSubscriptionActive }) => {
   const [formData, setFormData] = useState({ 
       name: '', 
       grade: settings.grades?.[0]?.id || '1', 
@@ -4125,6 +4527,10 @@ const StudentForm = ({ db, appId, onClose, showNotification, editingStudent, set
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!isSubscriptionActive && !editingStudent) {
+      showNotification('اشتراكك انتهى - يرجى تجديد الاشتراك لإضافة طلاب جدد', 'error');
+      return;
+    }
     try {
       if (editingStudent) {
           await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', editingStudent.id), {
