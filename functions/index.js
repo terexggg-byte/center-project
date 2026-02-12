@@ -122,6 +122,7 @@ exports.paymobWebhook = functions.https.onRequest(async (req, res) => {
 
     await subscriptionRef.update({
       status: 'active',
+      centerId: appId,
       paymentId: data.id,
       paymentTransactionId: data.transaction_id || data.id,
       paidAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -133,6 +134,7 @@ exports.paymobWebhook = functions.https.onRequest(async (req, res) => {
     // حفظ سجل الدفع
     const paymentRef = db.collection(`artifacts/${appId}/public/data/payments`).doc();
     await paymentRef.set({
+      centerId: appId,
       userId,
       planId,
       amount: data.order.amount_cents / 100,
@@ -364,5 +366,137 @@ exports.processResetJob = functions.firestore.document('artifacts/{appId}/jobs/{
     console.error('processResetJob error', e);
     await jobRef.update({ status: 'failed', error: e.message || String(e) });
     return null;
+  }
+});
+
+/**
+ * Callable function to set a user's role via custom claims.
+ * Only users with `role: 'superAdmin'` can call this.
+ * data: { uid: string, role: 'superAdmin'|'centerAdmin'|'staff'|'student', centerId?: string }
+ */
+exports.setUserRole = functions.https.onCall(async (data, context) => {
+  try {
+    if (!context.auth) return { success: false, message: 'غير مصرح' };
+
+    const callerUid = context.auth.uid;
+    const callerToken = await admin.auth().getUser(callerUid);
+    const callerClaims = callerToken.customClaims || {};
+    if (callerClaims.role !== 'superAdmin') {
+      return { success: false, message: 'تحتاج صلاحية السوبر أدمن' };
+    }
+
+    const { uid, role, centerId } = data || {};
+    if (!uid || !role) return { success: false, message: 'بيانات ناقصة' };
+
+    const allowedRoles = ['superAdmin', 'centerAdmin', 'staff', 'student'];
+    if (!allowedRoles.includes(role)) return { success: false, message: 'دور غير صالح' };
+
+    const claims = { role };
+    if (centerId) claims.centerId = String(centerId);
+
+    await admin.auth().setCustomUserClaims(uid, claims);
+    return { success: true, message: 'تم تحديث الصلاحية' };
+  } catch (e) {
+    console.error('setUserRole error', e);
+    return { success: false, message: e.message || 'خطأ في الخادم' };
+  }
+});
+
+/**
+ * Callable function to create a center record.
+ * Only superAdmin can call this.
+ * data: { centerId: string, name: string, timezone?: string }
+ */
+exports.createCenter = functions.https.onCall(async (data, context) => {
+  try {
+    if (!context.auth) return { success: false, message: 'غير مصرح' };
+    const callerUid = context.auth.uid;
+    const callerToken = await admin.auth().getUser(callerUid);
+    const callerClaims = callerToken.customClaims || {};
+    if (callerClaims.role !== 'superAdmin') {
+      return { success: false, message: 'تحتاج صلاحية السوبر أدمن' };
+    }
+
+    const { centerId, name, timezone } = data || {};
+    if (!centerId || !name) return { success: false, message: 'بيانات ناقصة' };
+
+    const centerRef = db.doc(`centers/${String(centerId)}`);
+    await centerRef.set({
+      name,
+      timezone: timezone || 'Africa/Cairo',
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    return { success: true, message: 'تم إنشاء السنتر' };
+  } catch (e) {
+    console.error('createCenter error', e);
+    return { success: false, message: e.message || 'خطأ في الخادم' };
+  }
+});
+
+/**
+ * Callable migration: backfill `centerId` for existing artifacts documents.
+ * Only callable by superAdmin (custom claim).
+ * Usage: functions.httpsCallable(functions, 'migrateAddCenterId')()
+ */
+exports.migrateAddCenterId = functions.https.onCall(async (data, context) => {
+  try {
+    if (!context.auth) return { success: false, message: 'غير مصرح' };
+    const callerUid = context.auth.uid;
+    const callerToken = await admin.auth().getUser(callerUid);
+    const callerClaims = callerToken.customClaims || {};
+    if (callerClaims.role !== 'superAdmin') return { success: false, message: 'تحتاج صلاحية السوبر أدمن' };
+
+    const apply = data && data.apply === true;
+    const appsSnap = await db.collection('artifacts').get();
+    if (appsSnap.empty) return { success: true, message: 'لا يوجد تطبيقات' };
+
+    const dataCollections = ['students', 'schedules', 'subscriptions', 'payments', 'settings', 'users', 'expenses'];
+    const results = {};
+
+    for (const appDoc of appsSnap.docs) {
+      const appId = appDoc.id;
+      results[appId] = {};
+      for (const col of dataCollections) {
+        const basePath = `artifacts/${appId}/public/data/${col}`;
+        const colRef = db.collection(basePath);
+        const snap = await colRef.get();
+        let updated = 0;
+        const batchLimit = 400;
+        let batch = db.batch();
+        let ops = 0;
+
+        for (const docSnap of snap.docs) {
+          const data = docSnap.data();
+          if (data && data.centerId && String(data.centerId) === String(appId)) continue;
+          const ref = docSnap.ref;
+          ops++;
+          batch.update(ref, { centerId: String(appId) });
+          if (ops >= batchLimit) {
+            if (apply) await batch.commit();
+            updated += ops;
+            batch = db.batch();
+            ops = 0;
+          }
+        }
+        if (ops > 0) {
+          if (apply) await batch.commit();
+          updated += ops;
+        }
+        results[appId][col] = updated;
+      }
+
+      // ensure center record exists
+      const centerRef = db.doc(`centers/${appId}`);
+      const snap = await centerRef.get();
+      if (!snap.exists && apply) {
+        await centerRef.set({ name: appId, migratedFromAppId: appId, createdAt: admin.firestore.FieldValue.serverTimestamp() });
+      }
+    }
+
+    return { success: true, applied: !!apply, results };
+  } catch (e) {
+    console.error('migrateAddCenterId error', e);
+    return { success: false, message: e.message || 'خطأ في الخادم' };
   }
 });

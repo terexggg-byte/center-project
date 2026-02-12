@@ -1,86 +1,159 @@
 // ============================================
-// Firestore Rules - Protection Based on Subscription
+// Firestore Rules - Multi-Center with Subscription
 // ============================================
 
 rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper function to get subscription status
-    function hasActiveSubscription(appId, userId) {
-      let sub = get(/databases/$(database)/documents/artifacts/$(appId)/public/data/subscriptions/$(userId));
+    // ============ HELPER FUNCTIONS ============
+    
+    // Get subscription status for a user in a specific center
+    function hasActiveSubscription(centerId, userId) {
+      let sub = get(/databases/$(database)/documents/artifacts/$(centerId)/public/data/subscriptions/$(userId));
       return sub.data != null && 
              sub.data.status == 'active' && 
              sub.data.expiryDate > request.time;
     }
 
-    // Allow read for authenticated users
-    match /artifacts/{appId}/public/data/{document=**} {
-      allow read: if request.auth != null;
-      
-      // Allow write only if subscription is active
-      allow create, update, delete: if 
-        request.auth != null && 
-        hasActiveSubscription(appId, request.auth.uid);
+    // Verify that incoming resource has correct centerId
+    function resourceCenterMatches(centerId) {
+      return request.resource.data.centerId == centerId;
     }
 
-    // Special handling for subscriptions collection
-    match /artifacts/{appId}/public/data/subscriptions/{userId} {
-      allow read: if request.auth != null && 
-        request.auth.uid == userId;
+    // Check if user is superAdmin
+    function isSuperAdmin() {
+      return request.auth.token.role == 'superAdmin';
+    }
+
+    // Check if user is centerAdmin for a specific center
+    function isCenterAdmin(centerId) {
+      return request.auth.token.role == 'centerAdmin' && 
+             request.auth.token.centerId == centerId;
+    }
+
+    // Check if user is staff for a specific center
+    function isStaff(centerId) {
+      return request.auth.token.role == 'staff' && 
+             request.auth.token.centerId == centerId;
+    }
+
+    // Check if user can access this center (has appropriate role)
+    function canAccessCenter(centerId) {
+      return isSuperAdmin() || 
+             isCenterAdmin(centerId) || 
+             isStaff(centerId) ||
+             (hasActiveSubscription(centerId, request.auth.uid));
+    }
+
+    // ============ CENTERS COLLECTION ============
+    
+    match /artifacts/{centerId}/public/data/centers/{document} {
+      allow read: if request.auth != null && canAccessCenter(centerId);
+      allow create, update, delete: if isSuperAdmin() || isCenterAdmin(centerId);
+    }
+
+    // ============ SUBSCRIPTIONS COLLECTION ============
+    
+    match /artifacts/{centerId}/public/data/subscriptions/{userId} {
+      // Read access for owner, centerAdmin, or superAdmin
+      allow read: if request.auth != null && (
+        request.auth.uid == userId || 
+        isCenterAdmin(centerId) ||
+        isSuperAdmin()
+      );
       
-      // Allow subscription creation (for pending subscriptions)
+      // Allow subscription creation (pending status)
       allow create: if request.auth != null && 
                        request.auth.uid == userId &&
-                       request.resource.data.status == 'pending';
+                       request.resource.data.status == 'pending' &&
+                       resourceCenterMatches(centerId);
       
-      // Only allow Cloud Functions to update subscriptions after payment
+      // Only API routes (no auth) can update after payment
       allow update: if request.auth.uid == null;
     }
 
-    // Payments collection - read for owner, write for Cloud Functions
-    match /artifacts/{appId}/public/data/payments/{paymentId} {
-      allow read: if request.auth != null;
+    // ============ PAYMENTS COLLECTION ============
+    
+    match /artifacts/{centerId}/public/data/payments/{paymentId} {
+      allow read: if request.auth != null && canAccessCenter(centerId);
+      // API routes write (no auth)
       allow create: if request.auth.uid == null;
     }
 
-    // Students - full CRUD with subscription check
-    match /artifacts/{appId}/public/data/students/{studentId} {
-      allow read: if request.auth != null;
-      allow create, update, delete: if 
-        request.auth != null && 
-        hasActiveSubscription(appId, request.auth.uid);
-    }
-
-    // Attendance - create/update with subscription check
-    match /artifacts/{appId}/public/data/attendance/{attendanceId} {
-      allow read: if request.auth != null;
+    // ============ STUDENTS COLLECTION ============
+    
+    match /artifacts/{centerId}/public/data/students/{studentId} {
+      allow read: if request.auth != null && canAccessCenter(centerId);
+      
       allow create, update: if 
         request.auth != null && 
-        hasActiveSubscription(appId, request.auth.uid);
-    }
-
-    // Expenses - full CRUD with subscription check
-    match /artifacts/{appId}/public/data/expenses/{expenseId} {
-      allow read: if request.auth != null;
-      allow create, update, delete: if 
+        canAccessCenter(centerId) &&
+        resourceCenterMatches(centerId);
+      
+      allow delete: if 
         request.auth != null && 
-        hasActiveSubscription(appId, request.auth.uid);
+        (isSuperAdmin() || isCenterAdmin(centerId)) &&
+        resource.data.centerId == centerId;
     }
 
-    // Schedules - full CRUD with subscription check
-    match /artifacts/{appId}/public/data/schedules/{scheduleId} {
-      allow read: if request.auth != null;
-      allow create, update, delete: if 
+    // ============ ATTENDANCE COLLECTION ============
+    
+    match /artifacts/{centerId}/public/data/attendance/{attendanceId} {
+      allow read: if request.auth != null && canAccessCenter(centerId);
+      
+      allow create, update: if 
         request.auth != null && 
-        hasActiveSubscription(appId, request.auth.uid);
+        canAccessCenter(centerId) &&
+        resourceCenterMatches(centerId);
+      
+      allow delete: if 
+        request.auth != null && 
+        (isSuperAdmin() || isCenterAdmin(centerId));
     }
 
-    // Archives collection
-    match /artifacts/{appId}/archives/{archiveId=**} {
-      allow read: if request.auth != null && 
-                     hasActiveSubscription(appId, request.auth.uid);
-      allow create: if request.auth.uid == null;
+    // ============ EXPENSES COLLECTION ============
+    
+    match /artifacts/{centerId}/public/data/expenses/{expenseId} {
+      allow read: if request.auth != null && canAccessCenter(centerId);
+      
+      allow create, update: if 
+        request.auth != null && 
+        canAccessCenter(centerId) &&
+        resourceCenterMatches(centerId);
+      
+      allow delete: if 
+        request.auth != null && 
+        (isSuperAdmin() || isCenterAdmin(centerId));
+    }
+
+    // ============ SCHEDULES COLLECTION ============
+    
+    match /artifacts/{centerId}/public/data/schedules/{scheduleId} {
+      allow read: if request.auth != null && canAccessCenter(centerId);
+      
+      allow create, update: if 
+        request.auth != null && 
+        canAccessCenter(centerId) &&
+        resourceCenterMatches(centerId);
+      
+      allow delete: if 
+        request.auth != null && 
+        (isSuperAdmin() || isCenterAdmin(centerId));
+    }
+
+    // ============ ARCHIVES COLLECTION ============
+    
+    match /artifacts/{centerId}/archives/{archiveId=**} {
+      allow read: if request.auth != null && canAccessCenter(centerId);
+      allow create: if request.auth.uid == null; // API routes only
+    }
+
+    // ============ DEFAULT RULES ============
+    
+    match /artifacts/{centerId}/public/data/{document=**} {
+      allow read: if request.auth != null && canAccessCenter(centerId);
+      allow write: if false; // Explicit deny by default
     }
   }
 }

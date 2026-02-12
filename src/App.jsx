@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { initializeApp } from 'firebase/app';
 import { 
-  getAuth, 
-  signInAnonymously, 
-  onAuthStateChanged,
-  signInWithCustomToken
+    getAuth, 
+    signInAnonymously, 
+    onAuthStateChanged,
+    signInWithCustomToken,
+    getIdTokenResult,
 } from 'firebase/auth';
 import { 
   getFirestore, 
@@ -78,6 +79,7 @@ import {
   ProtectedButton,
   ProtectedInput,
 } from './components/SubscriptionGuard';
+import SuperAdminDashboard from './components/SuperAdminDashboard';
 
 // --- تهيئة Firebase ---
 const firebaseConfig = {
@@ -92,7 +94,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
-const appId = "center-ahmed-badr"; // اكتب أي اسم يعبر عن سنترك هنا
+let appId = (typeof window !== 'undefined' && window.__selectedCenter) || (typeof window !== 'undefined' && localStorage.getItem('selectedCenter')) || 'center-ahmed-badr'; // default center
 
 // معالجة آمنة لأخطاء Firebase MessagePort
 if (typeof window !== 'undefined') {
@@ -620,6 +622,10 @@ export default function PhysicsCenterManager() {
   // Hamburger menu state
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userPhone, setUserPhone] = useState('');
+    // selected center (reactive)
+    const initialCenter = (typeof window !== 'undefined' && window.__selectedCenter) || (typeof window !== 'undefined' && localStorage.getItem('selectedCenter')) || 'center-ahmed-badr';
+    const [selectedCenter, setSelectedCenter] = useState(initialCenter);
+    const appId = selectedCenter;
   
   // ============ إضافة Subscription Hook ============
   const {
@@ -664,6 +670,25 @@ export default function PhysicsCenterManager() {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
       setUser(u);
       if (!u) setLoading(false);
+            if (u) {
+                // try to get custom claims and set center selection from claim
+                try {
+                    getIdTokenResult(u).then((idRes) => {
+                        const claims = idRes?.claims || {};
+                        if (claims.centerId) {
+                            const c = String(claims.centerId);
+                            setSelectedCenter(c);
+                            if (typeof window !== 'undefined') {
+                                window.__selectedCenter = c;
+                                localStorage.setItem('selectedCenter', c);
+                            }
+                        }
+                        if (claims.role) {
+                            setRole(String(claims.role));
+                        }
+                    }).catch(() => {});
+                } catch (e) {}
+            }
     });
     return () => unsubscribe();
   }, []);
@@ -1127,6 +1152,12 @@ export default function PhysicsCenterManager() {
                     </div>
                 )}
 
+                                {role === 'superAdmin' && (
+                                    <div className="mb-3">
+                                        <button onClick={() => setView('superadmin')} className="bg-indigo-600 text-white px-3 py-2 rounded">لوحة السوبر أدمن</button>
+                                    </div>
+                                )}
+
                 {view === 'dashboard' && <Dashboard stats={stats} setView={setView} students={students} settings={systemSettings} expenses={expenses} />}
         {view === 'students' && <StudentsManager db={db} appId={appId} showNotification={showNotification} students={students} role={role} settings={systemSettings} />}
         {view === 'attendance' && <AttendanceScanner db={db} appId={appId} students={students} showNotification={showNotification} />}
@@ -1134,6 +1165,7 @@ export default function PhysicsCenterManager() {
         {view === 'payments' && <PaymentsManager db={db} appId={appId} students={students} showNotification={showNotification} settings={systemSettings} />}
         {view === 'expenses' && <ExpensesManager db={db} appId={appId} expenses={expenses} showNotification={showNotification} />}
         {view === 'exams' && <ExamsManager db={db} appId={appId} students={students} showNotification={showNotification} settings={systemSettings} />}
+        {view === 'superadmin' && role === 'superAdmin' && <SuperAdminDashboard db={db} />}
         {view === 'report' && <GeneralAttendanceReport students={students} settings={systemSettings} />}
         {view === 'settings' && <SettingsPanel db={db} appId={appId} settings={systemSettings} showNotification={showNotification} role={role} />}
                 {view === 'subscription' && (
@@ -1569,7 +1601,8 @@ const ExpensesManager = ({ db, appId, expenses, showNotification }) => {
                 ...form,
                 amount: Number(form.amount),
                 date: new Date().toISOString(),
-                createdAt: serverTimestamp()
+                createdAt: serverTimestamp(),
+                centerId: appId
             });
             showNotification('تم تسجيل المصروف بنجاح');
             setForm({ title: '', amount: '', category: 'عام' });
@@ -2034,9 +2067,10 @@ const AttendanceScanner = ({ db, appId, students, showNotification }) => {
 
       try {
         // Direct update
-        await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
-          attendanceLog: arrayUnion(today)
-        });
+                await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
+                    attendanceLog: arrayUnion(today),
+                    centerId: appId
+                });
         if (!isMounted.current) return;
         SoundSystem.playSuccess();
         setLastScanned(student);
@@ -2338,15 +2372,16 @@ const PaymentsManager = ({ db, appId, students, showNotification, settings }) =>
     try {
       const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'students', confirmingStudent.id);
       const now = new Date();
-      await updateDoc(studentRef, {
-                lastPaymentMonth: paymentData.month,
-                lastPaymentDate: now.toISOString(),
-        paymentHistory: arrayUnion({
-                    month: paymentData.month,
-                                        timestamp: now.toISOString(),
-          amount: Number(paymentAmount)
-        })
-      });
+            await updateDoc(studentRef, {
+                                lastPaymentMonth: paymentData.month,
+                                lastPaymentDate: now.toISOString(),
+                paymentHistory: arrayUnion({
+                                        month: paymentData.month,
+                                                                                timestamp: now.toISOString(),
+                    amount: Number(paymentAmount)
+                }),
+                centerId: appId
+                })
       SoundSystem.playPayment();
       
             // attach timestamp locally so printing/preview has correct date
@@ -2704,6 +2739,8 @@ const ExamsManager = ({ db, appId, students, showNotification, settings }) => {
                         date: timestamp,
                         type: config.type
                     })
+                    ,
+                    centerId: appId
                 });
             }));
 
@@ -3388,7 +3425,7 @@ const SettingsPanel = ({ db, appId, settings, showNotification, role }) => {
                     if (gradeProgression.hasOwnProperty(currentGrade)) {
                         if (nextGrade) {
                             // Promote to next grade
-                            batch.update(studentRef, { grade: nextGrade });
+                            batch.update(studentRef, { grade: nextGrade, centerId: appId });
                             batchPromoted++;
                             totalPromoted++;
                             console.log(`✓ Promoting ${student.name} to ${nextGradeName}`);
@@ -3581,7 +3618,7 @@ const SettingsPanel = ({ db, appId, settings, showNotification, role }) => {
     const handleSave = async () => {
         setSaving(true);
         try {
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'config'), formData);
+            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'config'), { ...formData, centerId: appId });
             showNotification('تم حفظ الإعدادات بنجاح');
         } catch (e) {
             showNotification('حدث خطأ أثناء الحفظ', 'error');
@@ -3988,10 +4025,11 @@ const StudentProfileModal = ({ db, appId, student, onClose, showNotification, on
     const confirmDeleteAttendance = (date) => {
         setConfirmAction({
             message: `هل أنت متأكد من حذف سجل الحضور ليوم ${new Date(date).toLocaleDateString('ar-EG')}؟`,
-            action: async () => {
-                try {
-                    await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
-                        attendanceLog: arrayRemove(date)
+                    action: async () => {
+                        try {
+                            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
+                        attendanceLog: arrayRemove(date),
+                        centerId: appId
                     });
                     showNotification('تم حذف سجل الحضور');
                 } catch (e) { showNotification('خطأ في الحذف', 'error'); }
@@ -4004,7 +4042,8 @@ const StudentProfileModal = ({ db, appId, student, onClose, showNotification, on
         try {
             await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
                 quizzes: newQuizzes,
-                exams: newExams
+                exams: newExams,
+                centerId: appId
             });
             return true;
         } catch (e) {
@@ -4533,20 +4572,22 @@ const StudentForm = ({ db, appId, onClose, showNotification, editingStudent, set
     }
     try {
       if (editingStudent) {
-          await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', editingStudent.id), {
-              ...formData
-          });
+                    await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', editingStudent.id), {
+                            ...formData,
+                            centerId: appId
+                    });
           showNotification('تم تحديث بيانات الطالب');
       } else {
           const qrCode = (Math.floor(100000 + Math.random() * 900000)).toString();
           await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'students'), {
-            ...formData, 
+                        ...formData, 
             qrCode, 
             attendanceLog: [], 
             quizzes: [], 
             exams: [], 
             lastPaymentMonth: '', 
-            createdAt: serverTimestamp()
+                        createdAt: serverTimestamp(),
+                        centerId: appId
           });
           showNotification('تم إضافة الطالب بنجاح');
       }

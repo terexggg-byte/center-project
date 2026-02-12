@@ -17,7 +17,10 @@ export function setupFirebaseErrorHandling() {
     'The message port closed before',
     'port.close',
     'Service Worker',
-    'serviceWorker'
+    'serviceWorker',
+    'The query requires an index', // خطأ الفهرس - سيتم معالجته من الكود
+    'failed-precondition', // أخطاء precondition العامة
+    'FAILED_PRECONDITION', // الصيغة الأخرى
   ];
 
   /**

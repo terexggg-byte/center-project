@@ -130,6 +130,7 @@ export default function ScheduleManager({ db, appId, settings = {}, students = [
         notes: form.notes || '',
         maxStudents: form.maxStudents ? Number(form.maxStudents) : null,
         timezone: 'Africa/Cairo',
+        centerId: appId,
         updatedAt: new Date().toISOString()
       };
 
@@ -187,7 +188,7 @@ export default function ScheduleManager({ db, appId, settings = {}, students = [
     setIsLoading(true);
     try {
       const newDay = (Number(schedule.day) + 1) % 7;
-      const payload = { ...schedule, day: newDay, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      const payload = { ...schedule, day: newDay, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), centerId: appId };
       delete payload.id;
       const schedulesCollection = collection(db, 'artifacts', appId, 'public', 'data', 'schedules');
       await addDoc(schedulesCollection, payload);

@@ -29,6 +29,7 @@ export async function createSubscription(db, appId, userId, subscriptionData) {
 
     await setDoc(subscriptionRef, {
       ...subscriptionData,
+      centerId: appId,
       status: SUBSCRIPTION_STATUSES.PENDING,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -77,6 +78,7 @@ export async function updateSubscriptionStatus(
 
     await updateDoc(subscriptionRef, {
       status,
+      centerId: appId,
       ...additionalData,
       updatedAt: serverTimestamp(),
     });
@@ -100,6 +102,7 @@ export async function activateSubscription(db, appId, userId, paymentData) {
 
     await updateDoc(subscriptionRef, {
       status: SUBSCRIPTION_STATUSES.ACTIVE,
+      centerId: appId,
       paymentId: paymentData.transactionId,
       paymentMethod: 'paymob',
       paidAt: new Date(paymentData.timestamp),
@@ -125,6 +128,7 @@ export async function renewSubscription(db, appId, userId, newExpiryDate, paymen
 
     await updateDoc(subscriptionRef, {
       status: SUBSCRIPTION_STATUSES.ACTIVE,
+      centerId: appId,
       expiryDate: newExpiryDate,
       lastRenewalDate: new Date(),
       paymentId: paymentData.transactionId,
@@ -150,6 +154,7 @@ export async function cancelSubscription(db, appId, userId, reason = '') {
 
     await updateDoc(subscriptionRef, {
       status: SUBSCRIPTION_STATUSES.CANCELLED,
+      centerId: appId,
       cancellationReason: reason,
       cancelledAt: new Date(),
       updatedAt: serverTimestamp(),
@@ -164,6 +169,7 @@ export async function cancelSubscription(db, appId, userId, reason = '') {
 
 /**
  * الحصول على جميع الاشتراكات المنتهية
+ * بطريقة محسّنة بدون الحاجة إلى Composite Index
  */
 export async function getExpiredSubscriptions(db, appId) {
   try {
@@ -173,17 +179,31 @@ export async function getExpiredSubscriptions(db, appId) {
       `artifacts/${appId}/public/data/subscriptions`
     );
 
+    // نسترجع جميع الاشتراكات النشطة أولاً (بدون حقل التاريخ)
+    // هذا لا يتطلب composite index
     const q = query(
       subscriptionsRef,
-      where('status', '==', SUBSCRIPTION_STATUSES.ACTIVE),
-      where('expiryDate', '<', now)
+      where('status', '==', SUBSCRIPTION_STATUSES.ACTIVE)
     );
 
     const snapshot = await getDocs(q);
-    return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    
+    // ثم نفلتر على جانب الكود (في الذاكرة)
+    const expiredSubs = snapshot.docs
+      .map((doc) => ({ id: doc.id, ...doc.data() }))
+      .filter((sub) => {
+        if (!sub.expiryDate) return false;
+        const expiryDate = new Date(
+          sub.expiryDate.seconds ? sub.expiryDate.seconds * 1000 : sub.expiryDate
+        );
+        return expiryDate < now;
+      });
+
+    return expiredSubs;
   } catch (error) {
     console.error('خطأ في الحصول على الاشتراكات المنتهية:', error);
-    throw error;
+    // لا نرمي الخطأ - نعود بمصفوفة فارغة لتجنب توقف التطبيق
+    return [];
   }
 }
 
@@ -193,6 +213,11 @@ export async function getExpiredSubscriptions(db, appId) {
 export async function markExpiredSubscriptions(db, appId) {
   try {
     const expiredSubs = await getExpiredSubscriptions(db, appId);
+    
+    if (expiredSubs.length === 0) {
+      return { success: true, markedCount: 0 };
+    }
+
     const batch = writeBatch(db);
 
     expiredSubs.forEach((sub) => {
@@ -206,14 +231,12 @@ export async function markExpiredSubscriptions(db, appId) {
       });
     });
 
-    if (expiredSubs.length > 0) {
-      await batch.commit();
-    }
-
+    await batch.commit();
     return { success: true, markedCount: expiredSubs.length };
   } catch (error) {
     console.error('خطأ في تحديث الاشتراكات المنتهية:', error);
-    throw error;
+    // لا نرمي الخطأ - نعود برد ناجح لتجنب توقف التطبيق
+    return { success: false, markedCount: 0 };
   }
 }
 
@@ -228,6 +251,7 @@ export async function savePaymentRecord(db, appId, userId, paymentData) {
     );
 
     await setDoc(paymentRef, {
+      centerId: appId,
       userId,
       planId: paymentData.planId,
       amount: paymentData.amount,

@@ -36,14 +36,25 @@ export function useSubscription(db, appId, userId) {
 
         // تحديث حالة الاشتراك إذا كان منتهياً
         if (!status.isActive && sub.status !== 'expired') {
-          await updateSubscriptionStatus(db, appId, userId, 'expired');
+          try {
+            await updateSubscriptionStatus(db, appId, userId, 'expired');
+          } catch (updateErr) {
+            // تجاهل أخطاء التحديث - قد تكون متعلقة بالفهرس
+            console.warn('Warning updating subscription status:', updateErr.message);
+          }
         }
       }
 
       setError(null);
     } catch (err) {
-      console.error('Error fetching subscription:', err);
-      setError(err.message);
+      // تجاهل أخطاء الفهرس بأمان
+      if (err.code === 'failed-precondition' || err.message?.includes('index')) {
+        console.warn('⚠️ Database index not ready, retrying later');
+        setError(null);
+      } else {
+        console.error('Error fetching subscription:', err);
+        setError(err.message);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -72,7 +83,12 @@ export function useSubscription(db, appId, userId) {
       try {
         await markExpiredSubscriptions(db, appId);
       } catch (err) {
-        console.error('Error marking expired subscriptions:', err);
+        // تجاهل أخطاء الفهرس بأمان
+        if (err.code === 'failed-precondition' || err.message?.includes('index')) {
+          // لا تسجل الخطأ - فهذا متوقع إذا لم يكن الفهرس موجوداً
+        } else {
+          console.error('Error marking expired subscriptions:', err);
+        }
       }
     };
 

@@ -114,6 +114,7 @@ async function paymobWebhookHandler(req, res) {
 
     await subscriptionRef.update({
       status: 'active',
+      centerId: appId,
       paymentId: data.id,
       paymentTransactionId: data.transaction_id || data.id,
       paidAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -125,6 +126,7 @@ async function paymobWebhookHandler(req, res) {
     // حفظ سجل الدفع
     const paymentRef = db.collection(`artifacts/${appId}/public/data/payments`).doc();
     await paymentRef.set({
+      centerId: appId,
       userId,
       planId,
       amount: data.order.amount_cents / 100,
